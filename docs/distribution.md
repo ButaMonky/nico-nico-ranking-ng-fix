@@ -17,6 +17,7 @@
 | キー | 値・目的 |
 | --- | --- |
 | @name | `Nico Nico Ranking NG Fix`。原作者版と区別 |
+| @name:ja | `Nico Nico Ranking NG Fix BMver`。日本語環境の表示名のみ（161.14〜） |
 | @namespace | `https://github.com/ButaMonky/nico-nico-ranking-ng-fix`。改変版専用の固定識別値 |
 | @version | `160.30`。内部診断の `NRN_VERSION` も揃える |
 | @author | `ButaMonky`。この改変版の作者・保守者 |
