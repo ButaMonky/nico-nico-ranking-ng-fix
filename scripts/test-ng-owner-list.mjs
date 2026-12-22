@@ -19,13 +19,15 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   const html = `<!doctype html><meta charset="utf-8"><header><form role="search"><input type="search"></form></header><main aria-label="nicovideo-content"><section>${Object.keys(videos).map(card).join('')}</section></main>`;
   await page.route('**/*', r => r.fulfill({contentType:'text/html; charset=utf-8', body:html}));
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+3MxZ5wAAAABJRU5ErkJggg==', 'base64');
+  await page.route('https://secure-dcdn.cdn.nimg.jp/**', r => r.fulfill({contentType:'image/png', body:png}));
   await page.route('https://nvapi.nicovideo.jp/v1/users/*', r => {
     const id = r.request().url().split('/').pop();
     asked.push(id);
     const headers = {'access-control-allow-origin':'*', 'access-control-allow-headers':'x-frontend-id,x-frontend-version'};
     if (r.request().method() === 'OPTIONS') return r.fulfill({status:204, headers});
     if (!(id in followers)) return r.fulfill({status:404, headers, body:'{}'});
-    return r.fulfill({headers, contentType:'application/json', body:JSON.stringify({data:{user:{followerCount:followers[id], nickname:'n' + id}}})});
+    return r.fulfill({headers, contentType:'application/json', body:JSON.stringify({data:{user:{followerCount:followers[id], nickname:'n' + id, icons:{small:'https://secure-dcdn.cdn.nimg.jp/fixture/' + id + '.png'}}}})});
   });
   await page.addInitScript(xmls => {
     const settings = {ngTitles:'["NG対象"]'};
@@ -47,6 +49,10 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.nrn-ol-followers')[0]?.textContent.includes('12,345'));
   const names = await page.locator('.nrn-ol-name').allTextContents();
   assert.deepEqual(names, ['投稿者B', '投稿者A', '投稿者C']);
+  // 名前の横にアイコン（APIのもの、無ければIDから作るCDNの画像）
+  await page.waitForFunction(() => [...document.querySelectorAll('.nrn-ol-icon')].every(i => i.dataset.nrnIconState === 'loaded'));
+  const icons = await page.locator('.nrn-ol-icon').evaluateAll(list => list.map(i => i.src));
+  assert.deepEqual(icons.map(src => src.split('/').pop()), ['22.png', '11.png', '33.jpg']);
   const rows = await page.locator('.nrn-ol-row').allTextContents();
   assert.match(rows[1], /2本を非表示・タイトル「NG対象」/);
   assert.match(rows[2], /退会など/);

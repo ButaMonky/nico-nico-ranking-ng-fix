@@ -16,7 +16,8 @@
 .nrn-ol-tools { display:flex; align-items:center; gap:10px; padding:0 16px 8px; font-size:12px; color:var(--nrn-ui-sub); }
 .nrn-ol-tools > span { flex:1; }
 .nrn-ol-list { overflow:auto; min-height:80px; border-top:1px solid var(--nrn-ui-line); }
-.nrn-ol-row { display:grid; grid-template-columns:minmax(0,1fr) 108px 112px; gap:12px; align-items:center; padding:8px 16px; border-bottom:1px solid var(--nrn-ui-line); content-visibility:auto; contain-intrinsic-size:auto 62px; }
+.nrn-ol-row { display:grid; grid-template-columns:40px minmax(0,1fr) 108px 112px; gap:12px; align-items:center; padding:8px 16px; border-bottom:1px solid var(--nrn-ui-line); content-visibility:auto; contain-intrinsic-size:auto 62px; }
+.nrn-ol-icon { width:40px; height:40px; border-radius:50%; object-fit:cover; background:var(--nrn-ui-bg2); }
 .nrn-ol-row.allowed { background:var(--nrn-ui-accent-soft); }
 .nrn-ol-row > div { min-width:0; }
 .nrn-ol-name { font-weight:700; font-size:13px; color:var(--nrn-ui-text); }
@@ -39,6 +40,9 @@
         let row = owners.get(key)
         if (!row) owners.set(key, row = {key, type:owner.type, id, name:'', videos:[], reasons:new Set()})
         if (!row.name && owner.name && !/^(user|ch):[0-9]+$/.test(owner.name)) row.name = owner.name
+        // 画面や検索データにあったアイコン（無ければユーザーはIDから作れる）
+        const icon = owner.iconUrl || (movie?.owner?.type === owner.type && String(movie.owner.id) === id ? movie.owner.iconUrl : null)
+        if (!row.icon && icon) row.icon = icon
         row.videos.push({id:videoId, title:title || videoId})
         for (const r of reasons) row.reasons.add(r)
       }
@@ -50,7 +54,7 @@
       // 補充が、カードを作る前に除外した候補
       for (const item of page._autoFillNgExcludedItems?.() || []) {
         const owner = parkedOwner(item)
-        if (owner && (isAllowed(model.config, owner) || (typeof AutoAllow !== 'undefined' && AutoAllow.match(model.config, owner)))) continue
+        if (owner && isAllowed(model.config, owner)) continue
         const reason = CandidateFilter.reason(item, model.config)
         put(owner, item.id, item.title, [PARKED_LABEL[reason] || '読み込む前に除外'])
       }
@@ -74,11 +78,12 @@
     async function lookup(id, signal) {
       const res = await Network.fetchResponse('https://nvapi.nicovideo.jp/v1/users/' + id,
         {credentials:'omit', headers:{'X-Frontend-Id':'6', 'X-Frontend-Version':'0'}, signal}, 10000)
-      if (res.status === 404 || res.status === 410) return {followers:null, name:'', at:Date.now()}
+      if (res.status === 404 || res.status === 410) return {followers:null, name:'', icon:'', at:Date.now()}
       if (!res.ok) throw Object.assign(new Error('HTTP ' + res.status), {status:res.status})
       const user = (await res.json())?.data?.user
       if (!Number.isFinite(user?.followerCount)) throw new Error('unexpected response')
-      return {followers:user.followerCount, name:typeof user.nickname === 'string' ? user.nickname : '', at:Date.now()}
+      return {followers:user.followerCount, name:typeof user.nickname === 'string' ? user.nickname : '',
+        icon:typeof user.icons?.small === 'string' ? user.icons.small : '', at:Date.now()}
     }
     const fresh = id => { const v = cache.get(id); return v && Date.now() - v.at < CACHE_MS ? v : null }
 
@@ -131,10 +136,12 @@
         }
         const paint = (row, value) => {
           if (value?.name && !row.name) { row.name = value.name; row.link.textContent = value.name; row.show() }
+          if (value?.icon && value.icon !== row.icon) { row.icon = value.icon; showIcon(row) }
           row.followers.replaceChildren(row.type === 'channel' ? 'チャンネル'
             : !value ? '—' : value.followers === null ? '退会など' : h('b', {text:value.followers.toLocaleString('ja-JP')}),
             value && value.followers !== null ? 'フォロワー' : '')
         }
+        const showIcon = row => OwnerIcon.apply(row.image, OwnerIcon.candidates({api:row.icon, owner:{type:row.type, id:row.id}}))
         const want = row => {
           if (row.type !== 'user' || stopped) return
           if (fresh(row.id)) { paint(row, fresh(row.id)); return }
@@ -159,6 +166,7 @@
             href: row.type === 'channel' ? 'https://ch.nicovideo.jp/channel/ch' + row.id : 'https://www.nicovideo.jp/user/' + row.id,
             text: row.name || (row.type === 'channel' ? 'ch' : 'ID ') + row.id})
           row.summary = h('small')
+          row.image = h('img', {class:'nrn-ol-icon', alt:'', loading:'lazy', decoding:'async'})
           row.followers = h('div', {class:'nrn-ol-followers'})
           const first = row.videos[0], button = h('button', {type:'button', class:'nrn-ui-btn'})
           let entry = null
@@ -179,12 +187,13 @@
               }
             } finally { button.disabled = false; row.show() }
           })
-          row.elem = h('div', {class:'nrn-ol-row'},
+          row.elem = h('div', {class:'nrn-ol-row'}, row.image,
             h('div', null, row.link, row.summary,
               h('small', {title:first.title}, h('a', {href:'https://www.nicovideo.jp/watch/' + first.id, target:'_blank', rel:'noopener noreferrer', text:first.title}))),
             row.followers, button)
           byKey.set(row.key, row)
           list.append(row.elem)
+          showIcon(row)
           row.show()
           paint(row, null)
           want(row)
