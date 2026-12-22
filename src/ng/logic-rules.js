@@ -102,6 +102,10 @@
         label:'動画時間（秒）', type:'number', metadata:true,
         operators:['gt','gte','lt','lte','eq','neq','exists','notExists']
       },
+      ownerDeleted: {
+        label:'投稿者のアカウント', type:'booleanFlag',
+        operators:['isTrue','isFalse']
+      },
       selfAdIdMatch: {
         label:'広告：投稿者IDと広告者ID', type:'booleanFlag',
         operators:['isTrue','isFalse']
@@ -280,6 +284,14 @@
         return known && Number.isSafeInteger(count) && count >= 0 ? count : {__notReady:true}
       }
 
+      // 161.10: 投稿者のアカウントが削除されているか。詳細や検索結果で投稿者が
+      // 公開されていれば「残っている」。非公開・不明は account-status.js の確認待ち。
+      if (field === 'ownerDeleted') {
+        if (movie.accountStatus === 'deleted') return true
+        if (movie.accountStatus === 'active' || movie._nrnDetailContributor
+            || movie._nrnSearchContributor?.visibility === 'visible' || movie.contributor?.type === 'channel') return false
+        return {__notReady:true}
+      }
       // Partial metadata must not become an empty value under NOT / notExists.
       var requiredField = MetadataReadiness.ruleFields[field]
       if (movie.metadata ? (requiredField && movie.metadata[requiredField] !== 'known')
@@ -318,6 +330,10 @@
     var fieldOrigin = function(movie, field) {
       if (FIELD_META[field] && FIELD_META[field].context) return {state:'known', source:'page'}
       if (field === 'movieId' || field === 'title') return {state:'known', source:'page'}
+      if (field === 'ownerDeleted') {
+        var value = fieldValue(movie, field)
+        return typeof value === 'boolean' ? {state:'known', source:null} : {state:'unknown', source:null}
+      }
       if (field === 'pageContributorCount') return Number.isFinite(movie.pageContributorCount)
         ? {state:'known', source:'page'} : {state:'unknown', source:null}
       if (FIELD_META[field] && FIELD_META[field].metadata) {
@@ -525,6 +541,8 @@
         } else if (node.field === 'lockedTag') {
           if (node.operator === 'contains') operatorLabel = '指定した🔒タグロック名がある（完全一致）'
           else if (node.operator === 'notContains') operatorLabel = '指定した🔒タグロック名がない（完全一致）'
+        } else if (node.field === 'ownerDeleted') {
+          operatorLabel = node.operator === 'isFalse' ? 'が残っている' : 'が削除されている'
         } else if (node.field === 'selfAdIdMatch') {
           if (node.operator === 'isTrue') operatorLabel = '一致する（高信頼）'
           else if (node.operator === 'isFalse') operatorLabel = '一致しない'

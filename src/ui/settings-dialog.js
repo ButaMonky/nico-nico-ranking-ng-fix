@@ -144,7 +144,6 @@
       initCheckbox(config, doc, 'descriptionTogglable')
       initCheckbox(config, doc, 'addToNgLockedTags')
       initCheckbox(config, doc, 'unknownContributorMovieVisible')
-      initCheckbox(config, doc, 'ngDeletedAccountMovies')
       initCheckbox(config, doc, 'ngLockedTagCountEnabled')
       initNumberInput(config, doc, 'ngLockedTagCountThreshold', 1, 11)
       // The rule editor owns this checkbox; edits remain drafts until Apply.
@@ -371,6 +370,10 @@
           if (operator === 'eq') return '動画IDが完全一致（=）'
           if (operator === 'neq') return '動画IDが完全一致しない（≠）'
         }
+        if (field === 'ownerDeleted') {
+          if (operator === 'isTrue') return '削除されている'
+          if (operator === 'isFalse') return '残っている'
+        }
         if (field === 'selfAdIdMatch') {
           if (operator === 'isTrue') return '一致する（高信頼）'
           if (operator === 'isFalse') return '一致しない'
@@ -421,6 +424,10 @@
             && operator === 'neq')
           return '文字列全体が完全一致しない場合に一致します。'
 
+        if (field === 'ownerDeleted') {
+          return (operator === 'isTrue' ? '投稿者のアカウントが削除されている' : '投稿者のアカウントが残っている')
+            + '場合に一致します。このルールを使うと、投稿者が非公開・取得できない動画はアカウントの有無を確かめます。確かめられないときは保留します。'
+        }
         if (field === 'selfAdIdMatch' && operator === 'isTrue')
           return '広告者ユーザーIDと投稿者ユーザーIDが同じ場合に一致します。ID比較なので高信頼です。'
         if (field === 'selfAdNameMatch' && operator === 'isTrue')
@@ -445,7 +452,7 @@
         }
         if (operator === 'notExists') {
           if (field === 'userId' || field === 'contributorId')
-            return '詳細情報の取得完了後もIDがない場合に一致します。退会済みかどうかは判定しません。通信エラー・詳細の未取得は保留します。'
+            return '詳細情報の取得完了後もIDがない場合に一致します。退会済みかどうかは「投稿者のアカウント」の条件で判定します。通信エラー・詳細の未取得は保留します。'
           if (field === 'tag') return 'タグが1個も付いていない場合に一致します。'
           if (field === 'lockedTag') return 'ロック済みタグが1個もない場合に一致します。'
           return 'その情報が空、または取得できない場合に一致します。'
@@ -894,8 +901,6 @@
           <div class=row data-keywords="閲覧済み 視聴済み 見た 縮小"><label>見たことがある動画 <select id=visitedMovieViewMode><option value=doNothing>普通に表示</option><option value=reduce>縮小</option><option value=hide>非表示</option></select></label></div>
           <div class=row data-keywords="ユーザー チャンネル 投稿者"><label>表示する投稿者の種類 <select id=visibleContributorType><option value=all>すべて</option><option value=user>ユーザーだけ</option><option value=channel>チャンネルだけ</option></select></label></div>
           <div class=row><label><input type=checkbox id=unknownContributorMovieVisible>投稿者が分からない動画を表示する</label></div>
-          <div class=row data-keywords="削除 退会 アカウント 投稿者 検索妨害 NG"><label><input type=checkbox id=ngDeletedAccountMovies>削除されたアカウントが投稿した動画をNGにする</label><span class=newBadge>新しい</span></div>
-          <div class=hint>投稿者が非公開・取得できない動画だけ、広告情報から投稿者を特定して、アカウントが残っているかを確かめます。確かめられないときは隠しません。</div>
         </div>
       </details>
       <details class=card open>
@@ -1137,7 +1142,6 @@
     spaNavigationFix: '画面を再読み込みせず、検索結果の切り替わりに合わせて古い処理を終了しNG判定を開始します。SPA利用時は本来のページ番号リンクを維持します。',
     developerMode: '不具合を調べるためのログをコンソールに表示します。通常はOFFで使えます。他の拡張機能やニコニコ本体のログには影響しません。',
     developerDiagnosticMode: '軽量はローカル監査のみ、完全はAPI通信を含む3方式比較、手動のみはボタンを押した時だけ診断します。',
-    ngDeletedAccountMovies: '退会などで削除されたアカウントの動画を隠します。投稿者が非公開・取得できない動画だけを追加で確かめます。',
     ngLockedTagCountEnabled: 'ロックされたタグ数がしきい値以上の動画をNGにします。',
     ngLockedTagCountThreshold: 'NGにするロックタグ数の境界です。例：11なら11個以上の動画が対象です。タグの内容は問いません。',
     advancedNgRulesEnabled: '複数の条件を組み合わせます。AND＝すべて満たす、OR＝どれか満たす、NOT＝結果を反転。例：タイトルに「実況」を含み、ロックタグが11個以上。必要な情報が取得できない条件は保留し、NOTでも勝手にNGにしません。',

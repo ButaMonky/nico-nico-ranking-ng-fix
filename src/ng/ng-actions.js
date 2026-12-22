@@ -75,7 +75,6 @@
       if (movie.ngByLockedTagCount) out.push({key:'lock', kind:'lock', label:'ロックされたタグが' + movie._lockedTagCountThreshold + '個以上'})
       for (const m of movie.advancedRuleMatches || []) out.push({key:'rule:' + m.id, kind:'combo', label:m.name || '組み合わせ'})
       if (movie.ngBySelfAd) out.push({key:'selfad', kind:'selfad', label:'自演広告'})
-      if (movie.ngByDeletedAccount) out.push({key:'deleted', kind:'owner', label:'削除されたアカウント'})
       return out
     }
     // このページで隠れている動画の理由ごとの件数（多い順）

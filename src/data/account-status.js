@@ -1,6 +1,8 @@
   // ────────────────────────────────────────────────────────────
   // 【ファイル】src/data/account-status.js
-  // 【役割】削除されたアカウントの投稿かを確かめる（NG条件「削除されたアカウント」）。
+  // 【役割】非公開・不明の投稿者の名前と画像を広告情報から取り込み、組み合わせNGが
+  //         「投稿者のアカウント」を条件にしているときだけ、削除されたかを確かめる。
+  //         削除されているだけでは隠さない。
   // 【定義する名前】AccountStatus
   // ────────────────────────────────────────────────────────────
   // getthumbinfo は退会した投稿者の動画に user_id を返さない。検索結果では同じ動画の
@@ -8,7 +10,7 @@
   // それだけでは削除と判断しない。
   // 投稿者IDを nicoad（広告情報）などから得て、ユーザー情報APIが
   // 「404 かつ errorCode NOT_FOUND」を返したときだけ削除とする（2026-12-22確認）。
-  // 通信の失敗やほかの応答は「分からない」のままで、隠さない。
+  // 通信の失敗やほかの応答は「分からない」のままにする。
   var AccountStatus = (function() {
     const endpoint = 'https://nvapi.nicovideo.jp/v1/users/'
     const videoIdPattern = /^(sm|nm)[0-9]+$/
@@ -41,16 +43,21 @@
       const attempted = new Set()
       const applySupplement = ThumbInfoListener.forSupplement(movies)
       let disposed = false
-      const enabled = () => Boolean(movies.config.ngDeletedAccountMovies?.value)
+      const usesField = node => Boolean(node && ((node.kind === 'condition' && node.field === 'ownerDeleted')
+        || node.children?.some(usesField)))
+      // 有効な組み合わせNGが条件に使っているときだけ、アカウントの有無を確かめる。
+      const checking = () => Boolean(movies.config.advancedNgRulesEnabled.value
+        && AdvancedNgRules.parse(movies.config.advancedNgRulesJson.value).some(rule => rule.enabled && usesField(rule.expression)))
+      let wanted = checking()
       // 調べるのはユーザー投稿動画のうち、検索結果で投稿者が非公開のものと、
       // 詳細取得が成功したのに投稿者が無いものだけ。前者は詳細取得を待たない
       // （タグのNGなどが無いと、詳細はそもそも取得されない）。
-      const target = movie => Boolean(movie && videoIdPattern.test(movie.id) && !movie.ownerDeleted
+      const target = movie => Boolean(movie && videoIdPattern.test(movie.id) && !movie.accountStatus
         && !movie._nrnDetailContributor
         && (movie._nrnDetailAnswered || movie._nrnSearchContributor?.visibility === 'hidden'))
       async function begin(movie) {
-        if (disposed || !enabled() || !target(movie) || movie._nrnAccountPending) return
-        // 別の条件で隠れている動画も調べる。隠した動画を表示したときに名前が出るように。
+        if (disposed || !target(movie) || movie._nrnAccountPending) return
+        // 別の条件で隠れている動画も名前を取り込む。隠した動画を表示したときに名前が出るように。
         const known = movie._nrnSearchContributor || movie._nrnOwnerSupplement?.owner
         if (known && known.type !== 'user') return
         const key = movie.id + ':' + (known?.id ?? '')
@@ -75,27 +82,31 @@
               userId ??= OwnerId.safe(data.ownerId)
             }
           }
-          if (userId != null) {
+          if (userId != null && wanted) {
             attempted.add(movie.id + ':' + userId)
             const status = await lookup(userId,{diagnostics})
             if (disposed) return
-            movie.accountStatus = status
-            if (status === 'deleted') movie.ownerDeleted = true
+            if (status !== 'unknown') movie.accountStatus = status
           }
         } finally {
           movie._nrnAccountPending = false
           if (!disposed) movie.metadataChanged()
         }
       }
-      // 設定をONにしたときは、読み込み済みの動画も調べ直す。
-      const changed = value => {
+      // ルールの変更で確認が必要になったら、読み込み済みの動画を調べる。
+      const changed = () => {
+        const next = checking()
+        if (next === wanted) return
+        wanted = next
+        if (!wanted) return
         attempted.clear()
-        for (const movie of movies._idToMovie.values()) { if (value) begin(movie); movie.metadataChanged() }
+        for (const movie of movies._idToMovie.values()) begin(movie)
       }
-      movies.config.ngDeletedAccountMovies?.on('changed',changed)
+      const watched = [movies.config.advancedNgRulesEnabled, movies.config.advancedNgRulesJson]
+      for (const store of watched) store.on('changed',changed)
       return {begin, dispose() {
         disposed = true
-        movies.config.ngDeletedAccountMovies?.off('changed',changed)
+        for (const store of watched) store.off('changed',changed)
         for (const movie of movies._idToMovie.values()) movie._nrnAccountPending = false
       }}
     }
