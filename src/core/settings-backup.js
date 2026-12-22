@@ -10,7 +10,7 @@
     const FORMAT = 'nico-ranking-ng-settings'
     const MAX_AUTO = 5
     // 書き出さないもの：閲覧データ・控えそのもの・その場限りの状態
-    const EXCLUDE = new Set(['visitedMovies', 'autoBackupsJson', 'ngPeekReason', 'ngMovieVisible', 'recentNgJson', 'ngButtonHintShown'])
+    const EXCLUDE = new Set(['visitedMovies', 'autoBackupsJson', 'ngPeekReason', 'ngMovieVisible', 'recentNgJson', 'ngButtonHintShown', 'autoAllowDataJson'])
     // 「追加して読み込む」ときにも中身を足し合わせる JSON の設定
     const MERGE_JSON = new Set(['ruleMetaJson', 'screenOverridesJson', 'searchOverridesJson'])
 

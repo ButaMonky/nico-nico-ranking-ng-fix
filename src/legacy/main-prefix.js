@@ -109,7 +109,7 @@
         // metadataChanged to every movie invents metadata work and multiplies UI listeners.
         schedule()
       }
-      for (var key of MetadataReadiness.settings) movies.config[key].on('changed',settingsChanged)
+      for (var key of MetadataReadiness.settings) movies.config[key]?.on('changed',settingsChanged)
       var request = function(prefer) {
         if (disposed || !movies.config.useGetThumbInfo.value) return
         var allIds = movieViewModes.sort().map(function(m) { return m.movie.id })
@@ -144,7 +144,7 @@
         request.ownerNames?.dispose()
         diagnostics?.close()
         movies.config.thumbInfoConcurrency.off('changed',updateConcurrency)
-        for (var key of MetadataReadiness.settings) movies.config[key].off('changed',settingsChanged)
+        for (var key of MetadataReadiness.settings) movies.config[key]?.off('changed',settingsChanged)
         for (var movie of watched) {
           movie.off('metadataDemandChanged',schedule)
           movie.off('metadataChanged',schedule)

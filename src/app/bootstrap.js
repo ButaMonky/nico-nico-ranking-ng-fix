@@ -27,6 +27,8 @@
           DetailUiTheme.apply(config, document, 'setting-changed:' + v)
         })
         NewTabService.install(config, document)
+        // 161.4: 例外の自動登録（選んだものがあるときだけ、1日1回）
+        setTimeout(() => { AutoAllow.autoSync(config).catch(e => console.warn('[NicoNicoRankingNG autoAllow]', e)) }, 3000)
         var dispose = function() {}
         var pageStyle = null
         var stop = function() { dispose(); dispose = function() {} }
