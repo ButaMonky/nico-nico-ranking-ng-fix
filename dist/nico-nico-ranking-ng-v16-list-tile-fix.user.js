@@ -736,6 +736,7 @@
       })()
       this.addToNgLockedTags = store('addToNgLockedTags', false);
       this.unknownContributorMovieVisible = store('unknownContributorMovieVisible', true);
+      this.ngDeletedAccountMovies = store('ngDeletedAccountMovies', true);
       this.ngLockedTagCountEnabled = store('ngLockedTagCountEnabled', false);
       this.ngLockedTagCountThreshold = store('ngLockedTagCountThreshold', 5);
       // v11: 複合NGルール。ルール間OR / ルール内AND。
@@ -837,6 +838,7 @@
         this.ngChannelIds.sync(),
         this.addToNgLockedTags.sync(),
         this.unknownContributorMovieVisible.sync(),
+        this.ngDeletedAccountMovies.sync(),
         this.ngLockedTagCountEnabled.sync(),
         this.ngLockedTagCountThreshold.sync(),
         this.advancedNgRulesEnabled.sync(),
@@ -1748,7 +1750,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
     }
     const settings = ['ngMovies','ngTitles','ngUserIds','ngChannelIds','ngUserNames','ngTags','ngLockedTags',
       'ngLockedTagCountEnabled','advancedNgRulesEnabled','advancedNgRulesJson',
-      'visibleContributorType','unknownContributorMovieVisible','movieInfoTogglable',
+      'visibleContributorType','unknownContributorMovieVisible','ngDeletedAccountMovies','movieInfoTogglable',
       'descriptionTogglable','selfAdWarningEnabled','useGetThumbInfo',
       'allowUserIds','allowChannelIds','allowTags','autoAllowSourcesJson','autoAllowDataJson']
     const parsedRuleCache = new Map()
@@ -2618,6 +2620,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         lockedTags: upperSet(keep('ngLockedTags', lists.lockedTags, up)),
         titles: upperSet(keep('ngTitles', lists.titles || [], up)),
         lockCount: lists.lockCountEnabled ? String(lists.lockCountThreshold) : null,
+        deletedAccount: lists.deletedAccount !== false,
         ruleIdToKey: rules,
         ruleKeys: new Set(rules.values()),
       }
@@ -2632,6 +2635,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         rulesEnabled: config.advancedNgRulesEnabled.value,
         rulesJson: config.advancedNgRulesJson.value,
         meta: config.ruleMetaJson?.value || '{}',
+        deletedAccount: config.ngDeletedAccountMovies?.value,
       })
     }
     const indexFromRaw = function(read) {
@@ -2644,6 +2648,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         rulesEnabled: read('advancedNgRulesEnabled', false) === true,
         rulesJson: read('advancedNgRulesJson', '[]'),
         meta: read('ruleMetaJson', '{}'),
+        deletedAccount: read('ngDeletedAccountMovies', true) !== false,
       })
     }
     const valid = function(key, idx) {
@@ -2657,6 +2662,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         case 'i': return idx.titles.has(v)
         case 'k': return idx.lockCount !== null && idx.lockCount === v
         case 'r': return idx.ruleKeys.has(key)
+        case 'd': return idx.deletedAccount
         default: return false
       }
     }
@@ -2674,6 +2680,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       }
       if (movie.ngByLockedTagCount && idx.lockCount !== null) return 'k:' + idx.lockCount
       if (movie.ngTitle) return 'i:' + String(movie.ngTitle).toUpperCase()
+      if (movie.ngByDeletedAccount) return 'd:1'
       if (movie.ngByAdvancedRule) {
         for (const m of movie.advancedRuleMatches || []) {
           const key = idx.ruleIdToKey.get(m.id)
@@ -2966,7 +2973,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       }).catch(() => {})
       for (const key of ['ngMovies','ngUserIds','ngChannelIds','ngUserNames','ngTags','ngLockedTags','ngTitles',
         'ngLockedTagCountEnabled','ngLockedTagCountThreshold','advancedNgRulesEnabled','advancedNgRulesJson',
-        'ngMovieVisible','ngVerdictCacheEnabled','useGetThumbInfo','ruleMetaJson',
+        'ngMovieVisible','ngVerdictCacheEnabled','useGetThumbInfo','ruleMetaJson','ngDeletedAccountMovies',
         'allowUserIds','allowChannelIds','autoAllowSourcesJson','autoAllowDataJson']) {
         config[key]?.on?.('changed', settingsChanged)
       }
@@ -3049,7 +3056,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
     }
     // BRUSH-071: every remembered ID with its reason, newest first, for the
     // settings list; and removal of chosen IDs from the memory.
-    const REASON_LABEL = {u:'投稿者ID', n:'投稿者名', t:'タグ', l:'ロックタグ', k:'ロックタグ数', r:'複合NG', i:'タイトル'}
+    const REASON_LABEL = {u:'投稿者ID', n:'投稿者名', t:'タグ', l:'ロックタグ', k:'ロックタグ数', r:'複合NG', i:'タイトル', d:'削除アカウント'}
     const reasonLabel = function(key) {
       const kind = REASON_LABEL[key[0]] || '?'
       if (key[0] === 'r') return kind
@@ -3467,6 +3474,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       if (movie.ngByLockedTagCount) out.push({key:'lock', kind:'lock', label:'ロックされたタグが' + movie._lockedTagCountThreshold + '個以上'})
       for (const m of movie.advancedRuleMatches || []) out.push({key:'rule:' + m.id, kind:'combo', label:m.name || '組み合わせ'})
       if (movie.ngBySelfAd) out.push({key:'selfad', kind:'selfad', label:'自演広告'})
+      if (movie.ngByDeletedAccount) out.push({key:'deleted', kind:'owner', label:'削除されたアカウント'})
       return out
     }
     // このページで隠れている動画の理由ごとの件数（多い順）
@@ -3822,6 +3830,9 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       // 161: 自演広告の疑いを「NGにする」設定のとき、投稿者ID＝広告者IDならNG
       this._selfAdNgEnabled = false
       this.ngBySelfAd = false
+      // 161.5: 削除されたアカウントの投稿（account-status.js が確かめたときだけ true）
+      this._ownerDeleted = false
+      this.ngByDeletedAccount = false
       // 161.1: 例外（必ず表示）で表示している理由。null なら例外に当たっていない
       this.allowedBy = null
       // 161.1: NGのルールに当たったが、例外または「効く画面」の外なので隠していない
@@ -3957,7 +3968,12 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       },
       get thumbInfoDone() { return this._thumbInfoDone },
       get metadataSettled() {
-        return !this._nrnOwnerNamePending && !this._nrnOwnerIdPending && (this.thumbInfoDone || MetadataReadiness.ready(this,this._metadataConfig))
+        return !this._nrnOwnerNamePending && !this._nrnOwnerIdPending && !this._nrnAccountPending && (this.thumbInfoDone || MetadataReadiness.ready(this,this._metadataConfig))
+      },
+      get ownerDeleted() { return this._ownerDeleted },
+      set ownerDeleted(value) {
+        this._ownerDeleted = Boolean(value)
+        this._updateNg()
       },
       requestDetails(descriptionOnly) {
         if (descriptionOnly ? this._descriptionRequested : this._detailsRequested) return
@@ -4025,6 +4041,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       },
       _updateNg() {
         this.ngBySelfAd = Boolean(this._selfAdNgEnabled && this.nicoadSelfAdChecked && this.nicoadSelfAdIdMatch)
+        this.ngByDeletedAccount = Boolean(this._ownerDeleted && this._metadataConfig?.ngDeletedAccountMovies?.value)
         var pre = this._ng
         var raw = this.ngId
           || Boolean(this.ngTitle)
@@ -4033,6 +4050,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
           || this.ngByLockedTagCount
           || this.ngByAdvancedRule
           || this.ngBySelfAd
+          || this.ngByDeletedAccount
         // 161.1: 例外（必ず表示）と「効く画面」。NGかどうかの判定そのものに入れるので、
         // 件数・補充・NG記憶もこれにそろう。
         this.allowedBy = raw ? this._allowReason() : null
@@ -4186,7 +4204,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
           if (url.origin !== 'https://www.nicovideo.jp' || (url.pathname !== '/watch/' + id && url.pathname !== '/shorts/' + id)) return null
         } catch (_) { return null }
       }
-      const candidate = normalize({type:'user',id:data.ownerId,name:data.ownerName})
+      const candidate = normalize({type:'user',id:data.ownerId,name:data.ownerName,iconUrl:data.ownerIcon})
       return same(owner,candidate) ? candidate : null
     }
     function initialDocument(doc) {
@@ -4423,7 +4441,8 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       }
       const nameSupplement = input?.nameSupplement
       if (owner?.name === null && nameSupplement && same(owner,nameSupplement)) {
-        owner = {...owner,name:nameSupplement.name}
+        owner = {...owner,name:nameSupplement.name,
+          ...(!owner.iconUrl && nameSupplement.iconUrl ? {iconUrl:nameSupplement.iconUrl} : {})}
         name = 'nicoad'
         origins.name = 'nameSupplement'
       }
@@ -4734,7 +4753,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       return {identity:mark,name:owner.name !== null ? mark : null,visibility:owner.visibility !== null ? mark : null}
     }
     // Priority and merge rules live in OwnerResolver; this applies the result.
-    function selectOwner(movie, getContributorBy) {
+    function selectOwner(movie, getContributorBy, movies) {
       const primary = movie._nrnDetailContributor || movie._nrnSearchContributor
       const nameData = movie._nrnOwnerNameSupplement
       const extra = movie._nrnOwnerSupplement
@@ -4755,6 +4774,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       const selected = owner ? getContributorBy(owner,movie._nrnContributorSource) : Contributor.NULL
       if (movie.contributor !== selected) movie.contributor = selected
       movie.metadataChanged()
+      movies?.accountStatus?.begin(movie)
     }
     return {
       // Entry point for ID supplements (nicoad: BRUSH-009, snapshot: BRUSH-010).
@@ -4773,7 +4793,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
           const provenance = ownerEvidence(owner,source,observedAt)
           if (previous && owner.name === null) provenance.name = previous.evidence.name
           movie._nrnOwnerSupplement = {owner:previous ? {...owner,name:owner.name ?? previous.owner.name} : owner,source,at:observedAt,evidence:provenance}
-          selectOwner(movie,getContributorBy)
+          selectOwner(movie,getContributorBy,movies)
           return true
         }
       },
@@ -4784,8 +4804,9 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
           const owner = movie?._nrnDetailContributor || movie?._nrnSearchContributor
           if (!movie || !OwnerEvidence.nicoadName(id,data,owner)
               || !Number.isFinite(fetchedAt) || fetchedAt > Date.now() || Date.now()-fetchedAt > 600000) return false
-          movie._nrnOwnerNameSupplement = {id,ownerId:data.ownerId,ownerName:data.ownerName.trim(),fetchedAt}
-          selectOwner(movie,getContributorBy)
+          movie._nrnOwnerNameSupplement = {id,ownerId:data.ownerId,ownerName:data.ownerName.trim(),
+            ...(typeof data.ownerIcon === 'string' && data.ownerIcon ? {ownerIcon:data.ownerIcon} : {}),fetchedAt}
+          selectOwner(movie,getContributorBy,movies)
           return true
         }
       },
@@ -4812,7 +4833,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
             movie._nrnSearchObservedAt = Date.now()
             movie._nrnSearchOwnerEvidence = evidence
           }
-          selectOwner(movie,getContributorBy)
+          selectOwner(movie,getContributorBy,movies)
         }
       },
       forCompleted(movies) {
@@ -4859,7 +4880,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
             m._nrnDetailOwnerAt = m._nrnDetailFetchedAt
             m._nrnDetailOwnerEvidence = evidence
           }
-          selectOwner(m,getContributorBy)
+          selectOwner(m,getContributorBy,movies)
           m.setThumbInfoDone()
         }
       },
@@ -5147,6 +5168,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       initCheckbox(config, doc, 'descriptionTogglable')
       initCheckbox(config, doc, 'addToNgLockedTags')
       initCheckbox(config, doc, 'unknownContributorMovieVisible')
+      initCheckbox(config, doc, 'ngDeletedAccountMovies')
       initCheckbox(config, doc, 'ngLockedTagCountEnabled')
       initNumberInput(config, doc, 'ngLockedTagCountThreshold', 1, 11)
       // The rule editor owns this checkbox; edits remain drafts until Apply.
@@ -5895,7 +5917,9 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
           <div class=hint>ルールごとの隠し方は「NGルール」の各行の「詳細」で変えられます。非表示以外では、隠した動画も一覧に残ります（補充はしません）。</div>
           <div class=row data-keywords="閲覧済み 視聴済み 見た 縮小"><label>見たことがある動画 <select id=visitedMovieViewMode><option value=doNothing>普通に表示</option><option value=reduce>縮小</option><option value=hide>非表示</option></select></label></div>
           <div class=row data-keywords="ユーザー チャンネル 投稿者"><label>表示する投稿者の種類 <select id=visibleContributorType><option value=all>すべて</option><option value=user>ユーザーだけ</option><option value=channel>チャンネルだけ</option></select></label></div>
-          <div class=row><label><input type=checkbox id=unknownContributorMovieVisible>投稿者が分からない（削除された）動画を表示する</label></div>
+          <div class=row><label><input type=checkbox id=unknownContributorMovieVisible>投稿者が分からない動画を表示する</label></div>
+          <div class=row data-keywords="削除 退会 アカウント 投稿者 検索妨害 NG"><label><input type=checkbox id=ngDeletedAccountMovies>削除されたアカウントが投稿した動画をNGにする</label><span class=newBadge>新しい</span></div>
+          <div class=hint>投稿者が取れない動画だけ、広告情報から投稿者を特定して、アカウントが残っているかを確かめます。確かめられないときは隠しません。「動画詳細情報を取得する」がOFFだと働きません。</div>
         </div>
       </details>
       <details class=card open>
@@ -6137,6 +6161,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
     spaNavigationFix: '画面を再読み込みせず、検索結果の切り替わりに合わせて古い処理を終了しNG判定を開始します。SPA利用時は本来のページ番号リンクを維持します。',
     developerMode: '不具合を調べるためのログをコンソールに表示します。通常はOFFで使えます。他の拡張機能やニコニコ本体のログには影響しません。',
     developerDiagnosticMode: '軽量はローカル監査のみ、完全はAPI通信を含む3方式比較、手動のみはボタンを押した時だけ診断します。',
+    ngDeletedAccountMovies: '退会などで削除されたアカウントの動画を隠します。投稿者が取れない動画だけを追加で確かめます。',
     ngLockedTagCountEnabled: 'ロックされたタグ数がしきい値以上の動画をNGにします。',
     ngLockedTagCountThreshold: 'NGにするロックタグ数の境界です。例：11なら11個以上の動画が対象です。タグの内容は問いません。',
     advancedNgRulesEnabled: '複数の条件を組み合わせます。AND＝すべて満たす、OR＝どれか満たす、NOT＝結果を反転。例：タイトルに「実況」を含み、ロックタグが11個以上。必要な情報が取得できない条件は保留し、NOTでも勝手にNGにしません。',
@@ -11220,7 +11245,7 @@ html[data-nrn-ui-theme="dark"] .nrn-contributor-ng-name-button:hover {
     const clone = value => JSON.parse(JSON.stringify(value))
     const number = value => typeof value === 'number' && Number.isFinite(value) ? Math.max(0,Math.round(value)) : null
     const fields = ['ownerId','ownerType','ownerName','ownerVisibility','tags','lockedTags','description']
-    const kinds = ['detail','page','snapshot','adsThanks','adsDecoration','ownerName','other']
+    const kinds = ['detail','page','snapshot','adsThanks','adsDecoration','ownerName','userStatus','other']
     const outcomes = ['ok','http','network','timeout','aborted','invalid','apiFailure']
     const phases = ['starting','waiting-dom','initial-ng','validating-api','fetching','ng-check','adding','completed','stopped','error','disabled','disposed']
     const runtimeKeys = ['visibleTotal','visibleOriginal','visibleInjected','originalNg','injectedNg','pending',
@@ -12264,6 +12289,7 @@ html[data-nrn-ui-theme="dark"] .nrn-contributor-ng-name-button:hover {
       if (contributor?.ngId || (contributor?.type === 'channel' && contributor.ng)) labels.push('投稿者IDがNG登録済み')
       if (contributor?.ngName) { labels.push('投稿者名：' + contributor.ngName); nameTerms.push(contributor.ngName) }
       for (const tag of movie.tags || []) if (tag.ng) { labels.push('タグ：' + tag.name); tagTerms.push(tag.name) }
+      if (movie.ngByDeletedAccount) labels.push('削除されたアカウントの投稿')
       if (movie.ngByLockedTagCount) { labels.push('ロックタグ数が ' + movie._lockedTagCountThreshold + ' 個以上'); fields.add('lockedTagCount') }
       if (movie.ngByAdvancedRule) {
         const matches = AdvancedNgRules.match(movie, movie._advancedRulesEnabled, movie._advancedRulesJson, true)
@@ -12983,6 +13009,248 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
     return {attach, installKeys, quickPanel, openMenu, openSettings, segments, tagSheet, titleSheet, ownerSheet, CSS}
   })()
   // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/ui/ng-owner-list.js
+  // 【役割】このページでNGになった動画を投稿者ごとにまとめた一覧。フォロワー数を見て、
+  //         間違ってNGした投稿者を見つけ、その場で「必ず表示」にできる。
+  // 【定義する名前】NgOwnerList
+  // 【注意】フォロワー数は一覧を開いたときだけ取りに行く（同時3件まで、閉じたら残りは中止、
+  //         取れた数はこのタブのメモリに1時間だけ覚える）。チャンネルは取得できない。
+  // ────────────────────────────────────────────────────────────
+  var NgOwnerList = (function() {
+    const CACHE_MS = 3600000
+    const cache = new Map()   // ユーザーID -> {followers, name, at}（followers が null は退会など）
+    let queue = null
+    const PARKED_LABEL = {movieId:'動画ID', verdictCache:'前にNGと判定', title:'タイトル', advanced:'組み合わせ'}
+    const CSS = `
+.nrn-ui-sheet.nrn-ol { width:min(760px, calc(100vw - 24px)); display:flex; flex-direction:column; overflow:hidden; }
+.nrn-ol-tools { display:flex; align-items:center; gap:10px; padding:0 16px 8px; font-size:12px; color:var(--nrn-ui-sub); }
+.nrn-ol-tools > span { flex:1; }
+.nrn-ol-list { overflow:auto; min-height:80px; border-top:1px solid var(--nrn-ui-line); }
+.nrn-ol-row { display:grid; grid-template-columns:40px minmax(0,1fr) 108px 112px; gap:12px; align-items:center; padding:8px 16px; border-bottom:1px solid var(--nrn-ui-line); content-visibility:auto; contain-intrinsic-size:auto 62px; }
+.nrn-ol-icon { width:40px; height:40px; border-radius:50%; object-fit:cover; background:var(--nrn-ui-bg2); }
+.nrn-ol-row.allowed { background:var(--nrn-ui-accent-soft); }
+.nrn-ol-row > div { min-width:0; }
+.nrn-ol-name { font-weight:700; font-size:13px; color:var(--nrn-ui-text); }
+.nrn-ol-row small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--nrn-ui-sub); }
+.nrn-ol-row small a { color:inherit; }
+.nrn-ol-followers { text-align:right; font-size:12px; color:var(--nrn-ui-sub); }
+.nrn-ol-followers b { display:block; font-size:16px; color:var(--nrn-ui-text); font-variant-numeric:tabular-nums; }
+.nrn-ol-empty { padding:24px 16px; text-align:center; color:var(--nrn-ui-sub); }
+`
+    // 集めた1件を投稿者ごとの行にまとめる。owner が分からないものは unknown に数える。
+    function collect(page, model) {
+      const owners = new Map(), seen = new Set(), pending = []
+      let unknown = 0
+      const put = (owner, videoId, title, reasons, movie) => {
+        if (seen.has(videoId)) return
+        seen.add(videoId)
+        const id = owner && owner.id != null && owner.id !== '' ? OwnerId.canonical(owner.id) : null
+        if (id === null || (owner.type !== 'user' && owner.type !== 'channel')) { unknown++; if (movie) pending.push(movie); return }
+        const key = owner.type + ':' + id
+        let row = owners.get(key)
+        if (!row) owners.set(key, row = {key, type:owner.type, id, name:'', videos:[], reasons:new Set()})
+        if (!row.name && owner.name && !/^(user|ch):[0-9]+$/.test(owner.name)) row.name = owner.name
+        // 画面や検索データにあったアイコン（無ければユーザーはIDから作れる）
+        const icon = owner.iconUrl || (movie?.owner?.type === owner.type && String(movie.owner.id) === id ? movie.owner.iconUrl : null)
+        if (!row.icon && icon) row.icon = icon
+        row.videos.push({id:videoId, title:title || videoId})
+        for (const r of reasons) row.reasons.add(r)
+      }
+      for (const r of page.movieRoots || []) {
+        if (!r.elem || !r.elem.isConnected || !r.movieId) continue
+        const movie = model.movies.get(r.movieId)
+        if (movie && movie.ng) put(movie.contributor, movie.id, movie.title, NgActions.reasonsOf(movie).map(x => x.label), movie)
+      }
+      // 補充が、カードを作る前に除外した候補
+      for (const item of page._autoFillNgExcludedItems?.() || []) {
+        const owner = parkedOwner(item)
+        if (owner && isAllowed(model.config, owner)) continue
+        const reason = CandidateFilter.reason(item, model.config)
+        put(owner, item.id, item.title, [PARKED_LABEL[reason] || '読み込む前に除外'])
+      }
+      const rows = [...owners.values()].sort((a, b) => b.videos.length - a.videos.length)
+      return {rows, unknown, pending}
+    }
+    function parkedOwner(item) {
+      const known = OwnerEvidence.normalize(item.owner) || OwnerEvidence.normalize(item.__nrnSearchItem?.owner)
+      if (known) return known
+      // 検索API（Snapshot）の候補は {id, channelId} の形
+      const o = item.owner
+      if (o?.channelId != null) return {type:'channel', id:o.channelId, name:''}
+      if (o?.id != null && o.type == null && o.ownerType == null) return {type:'user', id:o.id, name:''}
+      return null
+    }
+    function isAllowed(config, owner) {
+      const store = owner.type === 'channel' ? config.allowChannelIds : config.allowUserIds
+      const id = OwnerId.safe(owner.id) ?? OwnerId.canonical(owner.id)
+      return Boolean(store && id != null && store.set.has(id))
+    }
+    async function lookup(id, signal) {
+      const res = await Network.fetchResponse('https://nvapi.nicovideo.jp/v1/users/' + id,
+        {credentials:'omit', headers:{'X-Frontend-Id':'6', 'X-Frontend-Version':'0'}, signal}, 10000)
+      if (res.status === 404 || res.status === 410) return {followers:null, name:'', icon:'', at:Date.now()}
+      if (!res.ok) throw Object.assign(new Error('HTTP ' + res.status), {status:res.status})
+      const user = (await res.json())?.data?.user
+      if (!Number.isFinite(user?.followerCount)) throw new Error('unexpected response')
+      return {followers:user.followerCount, name:typeof user.nickname === 'string' ? user.nickname : '',
+        icon:typeof user.icons?.small === 'string' ? user.icons.small : '', at:Date.now()}
+    }
+    const fresh = id => { const v = cache.get(id); return v && Date.now() - v.at < CACHE_MS ? v : null }
+
+    function open(page, model) {
+      const doc = page.doc, config = model.config, h = (...a) => UiKit.h(doc, ...a)
+      UiKit.ensureCss(doc)
+      if (!doc.getElementById('nrn-owner-list-style')) {
+        (doc.head || doc.documentElement).append(h('style', {id:'nrn-owner-list-style', text:CSS}))
+      }
+      queue = queue || Network.createQueue(3)
+      const abort = new AbortController()
+      const byKey = new Map(), watched = new Set()
+      let failed = 0, waiting = 0, stopped = false, hovering = false, timer = null
+      return UiKit.sheet(doc, (box, close) => {
+        box.classList.add('nrn-ol')
+        const heading = h('h2'), sub = h('div', {class:'nrn-ui-sheet-sub'})
+        const progress = h('span', {role:'status'})
+        const sortButton = h('button', {type:'button', class:'nrn-ui-link', text:'フォロワーが多い順に並べ替え'})
+        const list = h('div', {class:'nrn-ol-list'})
+        const empty = h('div', {class:'nrn-ol-empty'})
+        const closeButton = h('button', {type:'button', class:'nrn-ui-btn', text:'閉じる'})
+        box.append(heading, sub, h('div', {class:'nrn-ol-tools'}, progress, sortButton), list,
+          h('div', {class:'nrn-ui-sheet-foot'}, h('span', {text:'「必ず表示」にした投稿者の動画は、NGに当たっても隠しません'}), closeButton))
+        list.addEventListener('pointerenter', () => { hovering = true })
+        list.addEventListener('pointerleave', () => { hovering = false })
+
+        // Esc や背景クリックで閉じられたときも、残りの取得と監視を止める
+        const dispose = () => {
+          abort.abort(); observer.disconnect(); clearTimeout(timer)
+          for (const movie of watched) movie.off('contributorChanged', later)
+          watched.clear()
+        }
+        const observer = new (doc.defaultView.MutationObserver)(() => { if (!box.isConnected) dispose() })
+        observer.observe(doc.body, {childList:true})
+        closeButton.addEventListener('click', () => { dispose(); close() })
+
+        const score = row => row.type === 'user' ? fresh(row.id)?.followers ?? -1 : -2
+        const sort = () => {
+          const rows = [...byKey.values()].sort((a, b) => score(b) - score(a) || b.videos.length - a.videos.length)
+          for (const row of rows) list.append(row.elem)
+          list.scrollTop = 0
+        }
+        sortButton.addEventListener('click', sort)
+        // 操作中に行が動かないように、ポインタが一覧の上にある間は自動で並べ替えない
+        const autoSort = () => { if (!waiting && !hovering && !list.scrollTop) sort() }
+        const status = () => {
+          progress.textContent = stopped ? 'ニコニコから断られたので、フォロワー数の取得を止めました'
+            : waiting ? 'フォロワー数を取得中（残り' + waiting + '人）'
+            : failed ? failed + '人のフォロワー数が取れませんでした。開き直すと再取得します' : ''
+        }
+        const paint = (row, value) => {
+          if (value?.name && !row.name) { row.name = value.name; row.link.textContent = value.name; row.show() }
+          if (value?.icon && value.icon !== row.icon) { row.icon = value.icon; showIcon(row) }
+          row.followers.replaceChildren(row.type === 'channel' ? 'チャンネル'
+            : !value ? '—' : value.followers === null ? '退会など' : h('b', {text:value.followers.toLocaleString('ja-JP')}),
+            value && value.followers !== null ? 'フォロワー' : '')
+        }
+        const showIcon = row => OwnerIcon.apply(row.image, OwnerIcon.candidates({api:row.icon, owner:{type:row.type, id:row.id}}))
+        const want = row => {
+          if (row.type !== 'user' || stopped) return
+          if (fresh(row.id)) { paint(row, fresh(row.id)); return }
+          waiting++
+          queue(row.id, async () => {
+            if (abort.signal.aborted) return
+            try {
+              const value = await lookup(row.id, abort.signal)
+              cache.set(row.id, value)
+              paint(row, value)
+            } catch (error) {
+              if (abort.signal.aborted) return
+              failed++
+              // 断られたときは、残りを送らない
+              if (error.status === 403 || error.status === 429) { stopped = true; abort.abort() }
+            }
+          }, {signal:abort.signal}).catch(() => {}).finally(() => { waiting--; status(); autoSort() })
+        }
+        const create = data => {
+          const row = Object.assign({}, data, {videos:[...data.videos], reasons:new Set(data.reasons)})
+          row.link = h('a', {class:'nrn-ol-name', target:'_blank', rel:'noopener noreferrer',
+            href: row.type === 'channel' ? 'https://ch.nicovideo.jp/channel/ch' + row.id : 'https://www.nicovideo.jp/user/' + row.id,
+            text: row.name || (row.type === 'channel' ? 'ch' : 'ID ') + row.id})
+          row.summary = h('small')
+          row.image = h('img', {class:'nrn-ol-icon', alt:'', loading:'lazy', decoding:'async'})
+          row.followers = h('div', {class:'nrn-ol-followers'})
+          const first = row.videos[0], button = h('button', {type:'button', class:'nrn-ui-btn'})
+          let entry = null
+          row.show = () => {
+            const allowed = isAllowed(config, row), who = row.name || 'ID ' + row.id
+            button.textContent = allowed ? '戻す' : '必ず表示'
+            button.setAttribute('aria-label', who + (allowed ? 'の必ず表示を戻す' : 'を必ず表示'))
+            row.elem.classList.toggle('allowed', allowed)
+          }
+          button.addEventListener('click', async () => {
+            button.disabled = true
+            try {
+              if (isAllowed(config, row)) {
+                const store = row.type === 'channel' ? 'allowChannelIds' : 'allowUserIds'
+                await NgActions.undo(config, entry || {store, value:OwnerId.safe(row.id) ?? row.id})
+              } else {
+                entry = (await NgActions.addAllowOwner(config, {type:row.type, id:row.id, name:row.name})).entry || null
+              }
+            } finally { button.disabled = false; row.show() }
+          })
+          row.elem = h('div', {class:'nrn-ol-row'}, row.image,
+            h('div', null, row.link, row.summary,
+              h('small', {title:first.title}, h('a', {href:'https://www.nicovideo.jp/watch/' + first.id, target:'_blank', rel:'noopener noreferrer', text:first.title}))),
+            row.followers, button)
+          byKey.set(row.key, row)
+          list.append(row.elem)
+          showIcon(row)
+          row.show()
+          paint(row, null)
+          want(row)
+          return row
+        }
+        const summarize = row => {
+          const reasons = [...row.reasons]
+          row.summary.title = reasons.join('、')
+          row.summary.textContent = row.videos.length + '本を非表示・' + reasons.slice(0, 2).join('、') + (reasons.length > 2 ? ' ほか' : '')
+        }
+        // 一度出した行は、「必ず表示」にしてNGでなくなっても残す
+        function refresh() {
+          timer = null
+          const {rows, unknown, pending} = collect(page, model)
+          for (const data of rows) {
+            let row = byKey.get(data.key)
+            if (!row) row = create(data)
+            else {
+              const seen = new Set(row.videos.map(v => v.id))
+              row.videos.push(...data.videos.filter(v => !seen.has(v.id)))
+              for (const r of data.reasons) row.reasons.add(r)
+            }
+            summarize(row)
+          }
+          // 投稿者がまだ分からない動画は、詳細を取りに行き、分かり次第足す
+          for (const movie of pending) {
+            if (watched.has(movie)) continue
+            watched.add(movie)
+            movie.on('contributorChanged', later)
+            movie.requestDetails()
+          }
+          const videos = [...byKey.values()].reduce((n, r) => n + r.videos.length, 0)
+          heading.textContent = 'NGされた投稿者 ' + byKey.size + '人'
+          sub.textContent = 'このページで隠した' + videos + '本の投稿者です。' + (unknown ? '投稿者がまだ分からない動画が' + unknown + '本あります。' : '')
+          empty.textContent = unknown ? '投稿者を調べています' : 'このページにNGされた投稿者はいません'
+          if (byKey.size) empty.remove()
+          else list.append(empty)
+          status()
+          autoSort()
+        }
+        function later() { if (timer === null) timer = setTimeout(refresh, 250) }
+        refresh()
+      })
+    }
+    return {open, collect, _reset:() => cache.clear()}
+  })()
+  // ────────────────────────────────────────────────────────────
   // 【ファイル】src/ui/header-menu.js
   // 【役割】ヘッダー（検索欄の右）の「NG ○件 ▾」ボタンとそのメニュー。
   //         隠した動画の表示、ルールごとの件数と「この分だけ見る」、最近追加したNGの取り消し、
@@ -13052,6 +13320,9 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
         if (counts.excluded) box.append(h('div', {class:'nrn-hm-row'}, h('span', {text:'補充のときに読み込む前に除外'}), h('b', {text:String(counts.excluded)}), h('small', {text:'「すべて表示」で表示'})))
         const carried = typeof page._autoFillShownBefore === 'function' ? page._autoFillShownBefore() : 0
         if (carried) box.append(h('div', {class:'nrn-hm-row'}, h('span', {text:'前のページで表示済みのため省略'}), h('b', {text:String(carried)})))
+        if (counts.total && typeof NgOwnerList !== 'undefined') {
+          box.append(UiKit.menuItem(doc, 'user', 'NGされた投稿者を見る', () => { close(); NgOwnerList.open(page, model) }, 'フォロワー数つき'))
+        }
         const recent = NgActions.recent(config).slice(0, 5)
         if (recent.length) {
           box.append(h('div', {class:'nrn-ui-sep'}), h('div', {class:'nrn-ui-caption', text:'最近追加したNG'}))
@@ -13303,6 +13574,101 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       return api
     }
     return {create, get _absent() { return absent.cache }}
+  })()
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/data/account-status.js
+  // 【役割】削除されたアカウントの投稿かを確かめる（NG条件「削除されたアカウント」）。
+  // 【定義する名前】AccountStatus
+  // ────────────────────────────────────────────────────────────
+  // getthumbinfo は退会した投稿者の動画に user_id を返さない。ただし同じことは
+  // 他の理由でも起こり得るので、それだけでは削除と判断しない。
+  // 投稿者IDを nicoad（広告情報）などから得て、ユーザー情報APIが
+  // 「404 かつ errorCode NOT_FOUND」を返したときだけ削除とする（2026-12-22確認）。
+  // 通信の失敗やほかの応答は「分からない」のままで、隠さない。
+  var AccountStatus = (function() {
+    const endpoint = 'https://nvapi.nicovideo.jp/v1/users/'
+    const videoIdPattern = /^(sm|nm)[0-9]+$/
+    // Network より先に読み込まれても動くように、初回に作る。
+    let queueCache = null
+    const queue = (key, task) => (queueCache || (queueCache = Network.createQueue(4)))(key, task)
+    // 削除は元に戻らないのでタブの間は覚える。存在は5分。失敗は覚えない。
+    const deleted = new Set()
+    let activeCache = null
+    const active = () => activeCache || (activeCache = Network.negativeCache(5 * 60 * 1000, 2000))
+    // -> 'deleted' | 'active' | 'unknown'
+    async function lookup(userId, options = {}) {
+      const id = OwnerId.canonical(userId)
+      if (!id) return 'unknown'
+      if (deleted.has(id)) return 'deleted'
+      if (active().has(id)) return 'active'
+      return queue(id, async () => {
+        try {
+          const res = await Network.fetchResponse(endpoint + id,
+            {credentials:'omit', headers:{'X-Frontend-Id':'6','X-Frontend-Version':'0'}}, 8000,
+            {run:options.diagnostics, kind:'userStatus'})
+          const meta = (await res.json())?.meta
+          if (res.status === 404 && meta?.status === 404 && meta.errorCode === 'NOT_FOUND') { deleted.add(id);return 'deleted' }
+          if (res.status === 200 && meta?.status === 200) { active().note(id);return 'active' }
+        } catch (_) {}
+        return 'unknown'
+      })
+    }
+    function create(movies, ownerNames, diagnostics) {
+      const attempted = new Set()
+      const applySupplement = ThumbInfoListener.forSupplement(movies)
+      let disposed = false
+      const enabled = () => Boolean(movies.config.ngDeletedAccountMovies?.value)
+      // 詳細取得が成功したのに投稿者が無いユーザー投稿動画だけを調べる。
+      const target = movie => Boolean(movie && videoIdPattern.test(movie.id)
+        && movie._nrnDetailAnswered && !movie._nrnDetailContributor && !movie.ownerDeleted)
+      async function begin(movie) {
+        if (disposed || !enabled() || !target(movie) || movie._nrnAccountPending) return
+        // すでに別の条件で隠れている動画には通信しない（詳細を開いたときは調べる）。
+        if (movie.ng && !movie._detailsRequested) return
+        const known = movie._nrnSearchContributor || movie._nrnOwnerSupplement?.owner
+        if (known && known.type !== 'user') return
+        const key = movie.id + ':' + (known?.id ?? '')
+        if (attempted.has(key)) return
+        attempted.add(key)
+        movie._nrnAccountPending = true
+        let userId = known?.id ?? null
+        try {
+          // 名前と画像も広告情報から取り込む（削除後はここにしか残らない）。
+          if (!known || known.name == null || !known.iconUrl) {
+            const result = await ownerNames?.getData(movie.id,'ownerId').catch(() => null)
+            const data = result?.data
+            if (disposed) return
+            if (data?.ownerId != null && applySupplement(movie.id,{type:'user',id:String(data.ownerId),
+              name:typeof data.ownerName === 'string' && data.ownerName.trim() ? data.ownerName : null,
+              ...(typeof data.ownerIcon === 'string' && data.ownerIcon ? {iconUrl:data.ownerIcon} : {})},'nicoad',result.fetchedAt)) {
+              userId ??= OwnerId.safe(data.ownerId)
+            }
+          }
+          if (userId != null) {
+            attempted.add(movie.id + ':' + userId)
+            const status = await lookup(userId,{diagnostics})
+            if (disposed) return
+            movie.accountStatus = status
+            if (status === 'deleted') movie.ownerDeleted = true
+          }
+        } finally {
+          movie._nrnAccountPending = false
+          if (!disposed) movie.metadataChanged()
+        }
+      }
+      // 設定をONにしたときは、読み込み済みの動画も調べ直す。
+      const changed = value => {
+        attempted.clear()
+        for (const movie of movies._idToMovie.values()) { if (value) begin(movie); movie.metadataChanged() }
+      }
+      movies.config.ngDeletedAccountMovies?.on('changed',changed)
+      return {begin, dispose() {
+        disposed = true
+        movies.config.ngDeletedAccountMovies?.off('changed',changed)
+        for (const movie of movies._idToMovie.values()) movie._nrnAccountPending = false
+      }}
+    }
+    return {endpoint, lookup, create, _deleted:deleted}
   })()
 /*
 Bundled HLS.js 1.6.19 license notices (library is unmodified).
@@ -15750,6 +16116,7 @@ var CardActions = (function () {
       request.dispose = function() {
         disposed = true
         thumbInfo.dispose()
+        request.accountStatus?.dispose()
         request.ownerNames?.dispose()
         diagnostics?.close()
         movies.config.thumbInfoConcurrency.off('changed',updateConcurrency)
@@ -15775,6 +16142,8 @@ var CardActions = (function () {
       var requestThumbInfo = getThumbInfoRequester(movies, movieViewModes, diagnostics)
       var ownerNames = requestThumbInfo.ownerNames = OwnerNameSource.create(movies,diagnostics,
         {snapshot:SnapshotOwnerSource.create(movies,options => gmXmlHttpRequest()(options),diagnostics)})
+      // 削除アカウントの確認は、詳細の反映時（ThumbInfoListener）から呼ばれる。
+      movies.accountStatus = requestThumbInfo.accountStatus = AccountStatus.create(movies,ownerNames,diagnostics)
       return {
         ownerNames,
         diagnostics,
@@ -16901,6 +17270,7 @@ var CardActions = (function () {
       // BRUSH-075: rows shown by "NG動画を表示" are on the page and counted there.
       var revealedNgIds = new Set()
       page._autoFillNgExcluded = function() { return Math.max(0, totalCheapPrefilteredNg + totalApiPrefilteredNg - revealedNgIds.size) }
+      page._autoFillNgExcludedItems = function() { return candidateFilter.rejectedItems().filter(function(item) { return !revealedNgIds.has(item.id) }) }
       var nextPageToFetch = page._currentPageNumber + 1
       var fetching = false
       var initialized = false

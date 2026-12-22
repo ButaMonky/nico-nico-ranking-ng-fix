@@ -141,6 +141,7 @@
       request.dispose = function() {
         disposed = true
         thumbInfo.dispose()
+        request.accountStatus?.dispose()
         request.ownerNames?.dispose()
         diagnostics?.close()
         movies.config.thumbInfoConcurrency.off('changed',updateConcurrency)
@@ -166,6 +167,8 @@
       var requestThumbInfo = getThumbInfoRequester(movies, movieViewModes, diagnostics)
       var ownerNames = requestThumbInfo.ownerNames = OwnerNameSource.create(movies,diagnostics,
         {snapshot:SnapshotOwnerSource.create(movies,options => gmXmlHttpRequest()(options),diagnostics)})
+      // 削除アカウントの確認は、詳細の反映時（ThumbInfoListener）から呼ばれる。
+      movies.accountStatus = requestThumbInfo.accountStatus = AccountStatus.create(movies,ownerNames,diagnostics)
       return {
         ownerNames,
         diagnostics,

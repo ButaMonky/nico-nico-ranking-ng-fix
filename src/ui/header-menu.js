@@ -68,6 +68,9 @@
         if (counts.excluded) box.append(h('div', {class:'nrn-hm-row'}, h('span', {text:'補充のときに読み込む前に除外'}), h('b', {text:String(counts.excluded)}), h('small', {text:'「すべて表示」で表示'})))
         const carried = typeof page._autoFillShownBefore === 'function' ? page._autoFillShownBefore() : 0
         if (carried) box.append(h('div', {class:'nrn-hm-row'}, h('span', {text:'前のページで表示済みのため省略'}), h('b', {text:String(carried)})))
+        if (counts.total && typeof NgOwnerList !== 'undefined') {
+          box.append(UiKit.menuItem(doc, 'user', 'NGされた投稿者を見る', () => { close(); NgOwnerList.open(page, model) }, 'フォロワー数つき'))
+        }
         const recent = NgActions.recent(config).slice(0, 5)
         if (recent.length) {
           box.append(h('div', {class:'nrn-ui-sep'}), h('div', {class:'nrn-ui-caption', text:'最近追加したNG'}))
