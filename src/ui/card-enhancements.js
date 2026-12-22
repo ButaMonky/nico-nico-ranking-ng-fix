@@ -140,7 +140,7 @@
             else {
               previous?.remove()
               const titleAnchor = root.movieTitle?.elem?.closest('a')
-              const host = root.elem.querySelector('.nrn-card-body') || (titleAnchor === root.elem
+              const host = root.elem.querySelector('.nrn-card-body') || CardBadges.textColumn(root) || (titleAnchor === root.elem
                 ? root.movieTitle.elem.closest('div') : titleAnchor?.parentElement)
               ;(host && root.elem.contains(host) ? host : root.elem).append(compact)
             }

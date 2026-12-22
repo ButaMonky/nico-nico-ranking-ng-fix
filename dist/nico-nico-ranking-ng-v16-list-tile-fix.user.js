@@ -5,7 +5,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.2
+// @version      161.3
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -209,7 +209,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.2'
+  var NRN_VERSION = '161.3'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -1007,15 +1007,35 @@
     function list(config) {
       try { const v = JSON.parse(config.autoBackupsJson?.value || '[]'); return Array.isArray(v) ? v : [] } catch (e) { return [] }
     }
-    function saveAuto(config, reason) {
+    // 控えに入っている「消したら戻したいもの」＝NGの登録と組み合わせルール。
+    // 一時停止は登録先が移るだけなので、同じものとして数える。
+    function entriesOf(snap) {
+      const out = new Set()
+      const json = v => { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : [] } catch (e) { return [] } }
+      for (const [key, v] of Object.entries(snap?.values || {})) {
+        if (Array.isArray(v)) for (const x of v) out.add(key + ':' + (x === Object(x) ? x.value : x))
+        else if (key === 'pausedNgEntriesJson') for (const p of json(v)) out.add(p.store + ':' + p.value)
+        else if (key === 'advancedNgRulesJson') for (const r of json(v)) out.add('rule:' + r.id + ':' + JSON.stringify(r.expression))
+      }
+      return out
+    }
+    // 直前の控えを捨てても何も失われないか（中身がすべて、次の控えかその1つ前に残る）。
+    function replaceable(previous, next, older) {
+      const a = entriesOf(next), b = entriesOf(older)
+      for (const e of entriesOf(previous)) if (!a.has(e) && !b.has(e)) return false
+      return true
+    }
+    function saveAuto(config, reason, taken) {
       if (!config.autoBackupsJson) return
-      const snap = snapshot(config)
+      const snap = taken || snapshot(config)
       snap.reason = reason || ''
       const all = list(config)
       const body = JSON.stringify(snap.values)
       if (all[0] && JSON.stringify(all[0].values) === body) return
-      // 30分以内の控えは置き換える（細かい変更で控えが埋まらないように）
-      if (all[0] && snap.savedAt - all[0].savedAt < 30 * 60 * 1000 && all[0].reason !== 'before-restore') all.shift()
+      // 30分以内の控えは置き換える（細かい変更で控えが埋まらないように）。
+      // ただし、消したNGがそこにしか残っていないときは置き換えない。
+      if (all[0] && snap.savedAt - all[0].savedAt < 30 * 60 * 1000 && all[0].reason !== 'before-restore'
+          && replaceable(all[0], snap, all[1])) all.shift()
       all.unshift(snap)
       config.autoBackupsJson.value = JSON.stringify(all.slice(0, MAX_AUTO))
     }
@@ -1023,9 +1043,13 @@
     function watch(config, delayMs) {
       if (!config.autoBackupsJson || config._nrnBackupWatching || typeof setTimeout !== 'function') return
       config._nrnBackupWatching = true
+      // 開いた直後の状態を覚えておき、最初の変更のときに先に控える
+      // （更新後、最初の操作が削除でも戻せるように。開いただけでは書き込まない）。
+      let opened = null
+      try { const s = snapshot(config); if (entriesOf(s).size) opened = s } catch (e) {}
       const later = () => {
         if (timer) clearTimeout(timer)
-        timer = setTimeout(() => { timer = null; try { saveAuto(config, 'auto') } catch (e) {} }, delayMs ?? 5000)
+        timer = setTimeout(() => { timer = null; try { if (opened) { saveAuto(config, 'auto', opened); opened = null } saveAuto(config, 'auto') } catch (e) {} }, delayMs ?? 5000)
       }
       for (const s of stores(config)) s.on?.('changed', later)
     }
@@ -3935,12 +3959,34 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       const items = response?.data?.response?.$getSearchVideoV2?.data?.items
       return Array.isArray(items) ? items : null
     }
+    // ニコニコ本体の画面スクリプトは、server-response を読んだ直後に DOM から消す。
+    // DOMContentLoaded では間に合わないので、document-start で見張って中身を控える。
+    const captured = new WeakMap()
+    const SELECTOR = 'meta[name="server-response"]'
+    function capture(doc) {
+      const keep = meta => {
+        const content = meta?.getAttribute('content')
+        if (content != null) captured.set(doc, content)
+        return content != null
+      }
+      if (keep(doc.querySelector(SELECTOR))) return
+      const Observer = doc.defaultView?.MutationObserver
+      if (!Observer) return
+      // 消されたあとでも、追加の記録に残る要素から属性は読める。
+      const observer = new Observer(records => {
+        for (const record of records) for (const node of record.addedNodes) {
+          if (node.nodeType === 1 && node.matches(SELECTOR) && keep(node)) { observer.disconnect(); return }
+        }
+      })
+      observer.observe(doc, {childList:true, subtree:true})
+      doc.addEventListener('DOMContentLoaded', () => setTimeout(() => observer.disconnect()), {once:true})
+    }
     // Parses the document's server-response. status: 'ok' | 'missing' | 'invalid'.
     // Items keep page order and duplicates; callers decide how to merge them.
     function readDocument(doc) {
       let response
       try {
-        const content = doc?.querySelector?.('meta[name="server-response"]')?.getAttribute('content')
+        const content = doc?.querySelector?.(SELECTOR)?.getAttribute('content') ?? captured.get(doc)
         if (content == null) return {status:'missing', items:[]}
         response = JSON.parse(content)
       } catch (_) { return {status:'invalid', items:[]} }
@@ -3992,7 +4038,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       for (const field of fields) if (source[field] !== null && source[field] !== undefined) values[field] = source[field]
       return values
     }
-    return {fields, normalize, tryNormalize, count, timestamp, valueOf, itemsOf, readDocument, register, fromRoot, valuesById, valuesFor}
+    return {capture, fields, normalize, tryNormalize, count, timestamp, valueOf, itemsOf, readDocument, register, fromRoot, valuesById, valuesFor}
   })()
   // ────────────────────────────────────────────────────────────
   // 【ファイル】src/data/owner-resolver.js
@@ -6190,6 +6236,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
 .nr-detail input[type=text],.nr-detail input[type=date],.nr-detail select{height:32px;border:1px solid var(--line);border-radius:7px;padding:0 8px;font:inherit;background:var(--panel);color:var(--text)}
 .nr-detail input[type=text]{min-width:220px}
 .nr-bulk{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;border-radius:10px;background:var(--panel2);font-size:13px}
+.nr-bulk[hidden]{display:none}
 .nr-bulk input{height:30px;border:1px solid var(--line);border-radius:7px;padding:0 8px;font:inherit;background:var(--panel);color:var(--text)}
 .nr-bulk button{height:30px;padding:0 10px;border-radius:7px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit;font-size:12px;cursor:pointer}
 @media (max-width:640px){.nr-panel{grid-template-columns:1fr}.nr-detail{grid-template-columns:1fr;margin-left:0}}
@@ -9479,7 +9526,7 @@ html[data-nrn-ui-theme="dark"] .nrn-contributor-ng-name-button:hover {
       },
       observeMutation(callback, refreshOwners) {
         // 161: このスクリプトの新しい部品（NGボタン・印・1行・メニュー・シート・お知らせ）も、ページの変化として扱わない
-        const transient = '[data-scope="presence"], [data-scope="tooltip"], video, canvas, .nrn-preview, .nrn-movie-info-container, .nrn-ng-reasons, .nrn-compact-owner, .nrn-cn-btn, .nrn-cn-hint, .nrn-cb-reason, .nrn-cb-selfad, .nrn-cb-info, [data-nrn-ui], .nrn-ui-toasts, #nrn-header-ng-menu'
+        const transient = '[data-scope="presence"], [data-scope="tooltip"], video, canvas, .nrn-preview, .nrn-movie-info-container, .nrn-ng-reasons, .nrn-compact-owner, .nrn-cn-btn, .nrn-cn-tagbtn, .nrn-cn-hint, .nrn-cb-reason, .nrn-cb-selfad, .nrn-cb-info, [data-nrn-ui], .nrn-ui-toasts, #nrn-header-ng-menu'
         const ownerSelector = 'a[data-group-ignore="true"][data-anchor-area="main"]'
         const ownerRoots = new Set()
         // BRUSH-054A: the observer still watches the whole body (so a replaced
@@ -11976,7 +12023,7 @@ html[data-nrn-ui-theme="dark"] .nrn-contributor-ng-name-button:hover {
             else {
               previous?.remove()
               const titleAnchor = root.movieTitle?.elem?.closest('a')
-              const host = root.elem.querySelector('.nrn-card-body') || (titleAnchor === root.elem
+              const host = root.elem.querySelector('.nrn-card-body') || CardBadges.textColumn(root) || (titleAnchor === root.elem
                 ? root.movieTitle.elem.closest('div') : titleAnchor?.parentElement)
               ;(host && root.elem.contains(host) ? host : root.elem).append(compact)
             }
@@ -12104,6 +12151,15 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       const box = img && (img.closest('[class*="asp_"]') || img.closest('[data-group="true"]') || img.parentElement)
       return box && rootElem.contains(box) ? box : rootElem
     }
+    // サムネイルの隣（または下）にある文字の列。見つからなければ null。
+    // ランキングの題名の列は「折り返して、はみ出しは隠す」ので、そこへ足した行は見えなくなる。
+    // 広告カードはカード全体が1つのリンクで、そこへ足すとサムネイルの下に落ちる。
+    function textColumn(root) {
+      for (let el = root.movieTitle?.elem; el && el !== root.elem; el = el.parentElement) {
+        if (el.previousElementSibling?.querySelector('[class*="asp_"]')) return el
+      }
+      return null
+    }
     // 自動モードで出す項目: 有効なNG条件が使っている項目
     function relevantFields(config) {
       const fields = new Set()
@@ -12123,7 +12179,8 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       const host = () => { const t = thumbHost(root.elem); if (t !== root.elem) t.classList.add('nrn-cb-host'); return t }
       const infoHost = () => {
         const titleAnchor = root.movieTitle?.elem?.closest('a')
-        const body = root.elem.querySelector('.nrn-card-body') || (titleAnchor && titleAnchor !== root.elem ? titleAnchor.parentElement : null)
+        const body = root.elem.querySelector('.nrn-card-body') || textColumn(root)
+          || (titleAnchor && titleAnchor !== root.elem ? titleAnchor.parentElement : null)
         return body && root.elem.contains(body) ? body : root.elem
       }
       function renderInfo() {
@@ -12231,12 +12288,13 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       set.add(id)
       config.ngPeekReason.emit('changed', config.ngPeekReason.value)
     }
-    return {attach, thumbHost, relevantFields, revealOnce, CSS}
+    return {attach, thumbHost, relevantFields, revealOnce, CSS, textColumn}
   })()
   // ────────────────────────────────────────────────────────────
   // 【ファイル】src/ui/card-ng.js
   // 【役割】動画カードからNGを足す操作。
   //         ・本家のボタン列（あとで見る・…・音量）の下に出す「NG」ボタン（N キーでも開く）
+  //         ・その左の「タグ」ボタン（タグと投稿者の一覧。1回押すだけで NG／必ず表示 を登録・解除）
   //         ・NGメニュー（投稿者／タグ／タイトルの言葉／この動画／視聴済み／組み合わせ）
   //         ・タグ・タイトルの言葉・投稿者を選ぶシート、追加後の「元に戻す」お知らせ
   // 【定義する名前】CardNg
@@ -12245,17 +12303,25 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
   // ────────────────────────────────────────────────────────────
   var CardNg = (function() {
     const CSS = `
-.nrn-cn-btn { position:absolute; right:6px; top:68px; z-index:4; width:28px; height:28px; padding:0; border:0; border-radius:4px;
+.nrn-cn-btn, .nrn-cn-tagbtn { position:absolute; right:6px; top:68px; z-index:4; width:28px; height:28px; padding:0; border:0; border-radius:4px;
   background:rgba(154,27,48,.85); color:#fff; font:700 11px/28px inherit; font-family:inherit; cursor:pointer; opacity:0; pointer-events:none; transition:opacity .15s; }
 .nrn-cn-btn:hover, .nrn-cn-btn[aria-expanded="true"] { background:#9a1b30; }
-.nrn-cn-btn:focus-visible { opacity:1; pointer-events:auto; outline:2px solid #fff; outline-offset:1px; }
-[data-nrn-ng-button="always"] .nrn-cn-btn,
-[data-nrn-ng-button="hover"] [data-decoration-video-id]:hover .nrn-cn-btn,
-[data-nrn-ng-button="hover"] [data-decoration-video-id]:focus-within .nrn-cn-btn,
-.nrn-cn-btn[aria-expanded="true"] { opacity:1; pointer-events:auto; }
-@media (hover: none) { [data-nrn-ng-button="hover"] .nrn-cn-btn { opacity:1; pointer-events:auto; } }
-[data-nrn-ng-button="off"] .nrn-cn-btn:not(:focus-visible):not([aria-expanded="true"]) { display:none; }
-.nrn-cn-hint { position:absolute; right:40px; z-index:5; padding:6px 8px; border-radius:4px; background:#1f2328; color:#fff; font-size:12px; white-space:nowrap; pointer-events:none; }
+.nrn-cn-tagbtn { right:38px; width:36px; background:rgba(31,35,40,.85); }
+.nrn-cn-tagbtn:hover, .nrn-cn-tagbtn[aria-expanded="true"] { background:#1f2328; }
+.nrn-cn-btn:focus-visible, .nrn-cn-tagbtn:focus-visible { opacity:1; pointer-events:auto; outline:2px solid #fff; outline-offset:1px; }
+[data-nrn-ng-button="always"] :is(.nrn-cn-btn, .nrn-cn-tagbtn),
+[data-nrn-ng-button="hover"] [data-decoration-video-id]:hover :is(.nrn-cn-btn, .nrn-cn-tagbtn),
+[data-nrn-ng-button="hover"] [data-decoration-video-id]:focus-within :is(.nrn-cn-btn, .nrn-cn-tagbtn),
+.nrn-cn-btn[aria-expanded="true"], .nrn-cn-tagbtn[aria-expanded="true"] { opacity:1; pointer-events:auto; }
+@media (hover: none) { [data-nrn-ng-button="hover"] :is(.nrn-cn-btn, .nrn-cn-tagbtn) { opacity:1; pointer-events:auto; } }
+[data-nrn-ng-button="off"] :is(.nrn-cn-btn, .nrn-cn-tagbtn):not(:focus-visible):not([aria-expanded="true"]) { display:none; }
+.nrn-cn-quick { width:320px; max-width:calc(100vw - 32px); }
+.nrn-cn-qrow { display:flex; align-items:center; gap:6px; min-height:34px; padding:0 12px; border-top:1px solid var(--nrn-ui-line); font-size:13px; }
+.nrn-cn-qrow > span:first-child { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:flex; align-items:center; gap:4px; }
+.nrn-cn-q { height:24px; padding:0 8px; border-radius:4px; border:1px solid var(--nrn-ui-line); background:transparent; color:var(--nrn-ui-sub); font:inherit; font-size:11px; cursor:pointer; white-space:nowrap; }
+.nrn-cn-q.ng[aria-pressed="true"] { border-color:var(--nrn-ui-ng); background:var(--nrn-ui-ng-soft); color:var(--nrn-ui-ng); font-weight:700; }
+.nrn-cn-q.allow[aria-pressed="true"] { border-color:var(--nrn-ui-ok); background:var(--nrn-ui-ok-soft); color:var(--nrn-ui-ok); font-weight:700; }
+.nrn-cn-hint { position:absolute; right:78px; z-index:5; padding:6px 8px; border-radius:4px; background:#1f2328; color:#fff; font-size:12px; white-space:nowrap; pointer-events:none; }
 .nrn-cn-tagrow { display:flex; align-items:center; gap:10px; min-height:38px; padding:0 16px; border-top:1px solid var(--nrn-ui-line); font-size:14px; }
 .nrn-cn-tagrow > label { flex:1; display:flex; align-items:center; gap:10px; cursor:pointer; min-width:0; }
 .nrn-cn-tagrow small { color:var(--nrn-ui-sub); font-size:11px; white-space:nowrap; }
@@ -12422,6 +12488,59 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
         update()
       })
     }
+    // タグと投稿者の一覧。押すと登録、もう一度押すと解除。
+    function quickPanel(page, config, movie, anchor) {
+      const doc = page.doc, h = (...a) => UiKit.h(doc, ...a)
+      ensureCss(doc)
+      const box = h('div', {class:'nrn-cn-quick'})
+      let pop = null
+      const has = (store, value) => config[store].set.has(typeof value === 'string' && /Tags$/.test(store) ? upper(value) : value)
+      const toggle = (kind, store, value, text, label, add) => {
+        const on = has(store, value)
+        const button = h('button', {type:'button', class:'nrn-cn-q ' + kind, 'aria-pressed':String(on), 'aria-label':text + 'を' + label, text:label})
+        button.addEventListener('click', async () => {
+          if (on) { await NgActions.undo(config, {store, value}); render(); return }
+          const result = await add()
+          // NGにするとカードが隠れるので一覧は閉じる
+          if (kind === 'ng') pop.close(); else render()
+          if (!result?.changed) return
+          if (kind === 'ng') announce(page, config, [result])
+          else UiKit.toast(doc, '「' + text + '」は必ず表示します', [{label:'元に戻す', icon:'undo', run: () => result.undo()}], 6000)
+        })
+        return button
+      }
+      const row = (name, ...children) => h('div', {class:'nrn-cn-qrow'}, h('span', {title:name}, ...children[0]), ...children.slice(1))
+      function render() {
+        box.textContent = ''
+        const owner = movie.contributor
+        box.append(h('div', {class:'nrn-ui-caption', text:'投稿者'}))
+        if (owner && owner.type !== 'unknown') {
+          const channel = owner.type === 'channel', id = OwnerId.safe(owner.id) ?? OwnerId.canonical(owner.id)
+          const name = owner.name || String(owner.id)
+          box.append(row(name, [name],
+            toggle('ng', channel ? 'ngChannelIds' : 'ngUserIds', id, name, 'NG', () => NgActions.addOwner(config, owner, 'id')),
+            toggle('allow', channel ? 'allowChannelIds' : 'allowUserIds', id, name, '必ず表示', () => NgActions.addAllowOwner(config, owner))))
+        } else box.append(h('div', {class:'nrn-cn-qrow'}, h('span', {text:'確認中…'})))
+        box.append(h('div', {class:'nrn-ui-caption', text:'タグ'}))
+        if (movie.metadata?.tags !== 'known') box.append(h('div', {class:'nrn-cn-qrow'}, h('span', {text:movie.thumbInfoDone ? 'タグを取得できませんでした' : 'タグを取得中…'})))
+        else if (!movie.tags.length) box.append(h('div', {class:'nrn-cn-qrow'}, h('span', {text:'タグはありません'})))
+        else for (const tag of movie.tags) {
+          box.append(row(tag.name, [tag.lock ? UiKit.icon(doc, 'lock', 11) : null, tag.name],
+            toggle('ng', 'ngTags', tag.name, tag.name, 'NG', () => NgActions.addTag(config, tag.name, false)),
+            toggle('allow', 'allowTags', tag.name, tag.name, '必ず表示', () => NgActions.addAllowTag(config, tag.name))))
+        }
+        pop?.place()
+      }
+      render()
+      anchor.setAttribute('aria-expanded', 'true')
+      pop = UiKit.popover(anchor, box, {role:'dialog', alignRight:true, onClose: () => {
+        anchor.setAttribute('aria-expanded', 'false')
+        movie.off('metadataChanged', render); movie.off('thumbInfoDone', render); movie.off('contributorChanged', render)
+      }})
+      movie.on('metadataChanged', render).on('thumbInfoDone', render).on('contributorChanged', render)
+      if (movie.metadata?.tags !== 'known') movie.requestDetails()
+      return pop
+    }
     function openMenu(page, config, movie, anchor) {
       const doc = page.doc, h = (...a) => UiKit.h(doc, ...a)
       ensureCss(doc)
@@ -12466,13 +12585,20 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       doc.documentElement.dataset.nrnNgButton = config.ngButtonMode?.value || 'hover'
       const btn = UiKit.h(doc, 'button', {type:'button', class:'nrn-cn-btn', 'aria-haspopup':'menu', 'aria-expanded':'false', 'aria-label':'NGメニュー（このスクリプト）', title:'NGメニュー（N キー）', text:'NG'})
       btn.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); openMenu(page, config, movie, btn) })
+      const tagBtn = UiKit.h(doc, 'button', {type:'button', class:'nrn-cn-tagbtn', 'aria-haspopup':'dialog', 'aria-expanded':'false', 'aria-label':'タグと投稿者を表示', title:'タグと投稿者を表示', text:'タグ'})
+      let quick = null
+      tagBtn.addEventListener('click', e => {
+        e.preventDefault(); e.stopPropagation()
+        if (quick && !quick.closed) quick.close(); else quick = quickPanel(page, config, movie, tagBtn)
+      })
       // 本家のボタン列（あとで見る・…・音量）の真下に置く。列が無ければ2つ分の高さ。
       const place = () => {
         const host = CardBadges.thumbHost(root.elem)
-        if (btn.parentNode !== host) { host.classList.add('nrn-cb-host'); host.append(btn) }
+        if (btn.parentNode !== host || tagBtn.parentNode !== host) { host.classList.add('nrn-cb-host'); host.append(btn, tagBtn) }
         const column = host.querySelector('[data-scope="presence"][data-part="root"], .nrn-card-actions')
         if (column && column !== btn.parentNode && column.offsetHeight) btn.style.top = (column.offsetTop + column.offsetHeight + 4) + 'px'
         else btn.style.removeProperty('top')
+        tagBtn.style.top = btn.style.top
       }
       let timer = null
       const enter = () => {
@@ -12491,7 +12617,7 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       root.elem.addEventListener('focusin', place)
       place()
       root._openNgMenu = () => { place(); return openMenu(page, config, movie, btn) }
-      root._disposeCardNg = () => { leave(); btn.remove(); root.elem.removeEventListener('pointerenter', enter); root.elem.removeEventListener('pointerleave', leave); root.elem.removeEventListener('focusin', place) }
+      root._disposeCardNg = () => { leave(); quick?.close(); btn.remove(); tagBtn.remove(); root.elem.removeEventListener('pointerenter', enter); root.elem.removeEventListener('pointerleave', leave); root.elem.removeEventListener('focusin', place) }
     }
     // N キー: フォーカスのあるカードのNGメニュー
     function installKeys(page) {
@@ -12514,7 +12640,7 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       config?.legacyInfoPaneEnabled?.on('changed', legacy)
       return () => { doc.removeEventListener('keydown', onKey); config?.ngButtonMode?.off('changed', mode); config?.legacyInfoPaneEnabled?.off('changed', legacy) }
     }
-    return {attach, installKeys, openMenu, openSettings, segments, tagSheet, titleSheet, ownerSheet, CSS}
+    return {attach, installKeys, quickPanel, openMenu, openSettings, segments, tagSheet, titleSheet, ownerSheet, CSS}
   })()
   // ────────────────────────────────────────────────────────────
   // 【ファイル】src/ui/header-menu.js
@@ -20359,6 +20485,7 @@ var CardActions = (function () {
     }
     var main = function() {
       setupSpaNavigationGuard()
+      SearchItemAdapter.capture(document)
       // BRUSH-060: GM_getValue is synchronous, so cached NG cards can be
       // hidden as they are inserted, before the first paint. GM.getValue
       // (async only) managers skip this and still use the normal pipeline.

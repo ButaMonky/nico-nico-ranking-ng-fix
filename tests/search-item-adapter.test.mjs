@@ -136,3 +136,14 @@ test('fetched pages: videos the site masks for this viewer are not refill candid
  const result=await fetchPage([{id:'sm1',title:'a',requireSensitiveMasking:true},{id:'sm2',title:'b',requireSensitiveMasking:false},{id:'sm3',title:'c'}]);
  assert.deepEqual(Array.from(result.items,i=>i.id),['sm2','sm3']);
 });
+test('search item adapter: a server-response removed by the page is still readable after capture',()=>{
+ const content=response([{id:'sm5',count:{like:3}}]);
+ let notify=null,disconnected=false;
+ const meta={nodeType:1,matches:()=>true,getAttribute:()=>content};
+ const document={querySelector:()=>null,addEventListener(){},defaultView:{MutationObserver:class{constructor(cb){notify=cb}observe(){}disconnect(){disconnected=true}}}};
+ A.capture(document);
+ assert.equal(A.readDocument(document).status,'missing');
+ notify([{addedNodes:[meta]}]);
+ assert.equal(disconnected,true);
+ assert.equal(A.readDocument(document).items[0].likeCount,3);
+});

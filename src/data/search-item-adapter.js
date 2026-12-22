@@ -57,12 +57,34 @@
       const items = response?.data?.response?.$getSearchVideoV2?.data?.items
       return Array.isArray(items) ? items : null
     }
+    // ニコニコ本体の画面スクリプトは、server-response を読んだ直後に DOM から消す。
+    // DOMContentLoaded では間に合わないので、document-start で見張って中身を控える。
+    const captured = new WeakMap()
+    const SELECTOR = 'meta[name="server-response"]'
+    function capture(doc) {
+      const keep = meta => {
+        const content = meta?.getAttribute('content')
+        if (content != null) captured.set(doc, content)
+        return content != null
+      }
+      if (keep(doc.querySelector(SELECTOR))) return
+      const Observer = doc.defaultView?.MutationObserver
+      if (!Observer) return
+      // 消されたあとでも、追加の記録に残る要素から属性は読める。
+      const observer = new Observer(records => {
+        for (const record of records) for (const node of record.addedNodes) {
+          if (node.nodeType === 1 && node.matches(SELECTOR) && keep(node)) { observer.disconnect(); return }
+        }
+      })
+      observer.observe(doc, {childList:true, subtree:true})
+      doc.addEventListener('DOMContentLoaded', () => setTimeout(() => observer.disconnect()), {once:true})
+    }
     // Parses the document's server-response. status: 'ok' | 'missing' | 'invalid'.
     // Items keep page order and duplicates; callers decide how to merge them.
     function readDocument(doc) {
       let response
       try {
-        const content = doc?.querySelector?.('meta[name="server-response"]')?.getAttribute('content')
+        const content = doc?.querySelector?.(SELECTOR)?.getAttribute('content') ?? captured.get(doc)
         if (content == null) return {status:'missing', items:[]}
         response = JSON.parse(content)
       } catch (_) { return {status:'invalid', items:[]} }
@@ -114,5 +136,5 @@
       for (const field of fields) if (source[field] !== null && source[field] !== undefined) values[field] = source[field]
       return values
     }
-    return {fields, normalize, tryNormalize, count, timestamp, valueOf, itemsOf, readDocument, register, fromRoot, valuesById, valuesFor}
+    return {capture, fields, normalize, tryNormalize, count, timestamp, valueOf, itemsOf, readDocument, register, fromRoot, valuesById, valuesFor}
   })()

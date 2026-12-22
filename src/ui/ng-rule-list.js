@@ -97,6 +97,7 @@
 .nr-detail input[type=text],.nr-detail input[type=date],.nr-detail select{height:32px;border:1px solid var(--line);border-radius:7px;padding:0 8px;font:inherit;background:var(--panel);color:var(--text)}
 .nr-detail input[type=text]{min-width:220px}
 .nr-bulk{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;border-radius:10px;background:var(--panel2);font-size:13px}
+.nr-bulk[hidden]{display:none}
 .nr-bulk input{height:30px;border:1px solid var(--line);border-radius:7px;padding:0 8px;font:inherit;background:var(--panel);color:var(--text)}
 .nr-bulk button{height:30px;padding:0 10px;border-radius:7px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit;font-size:12px;cursor:pointer}
 @media (max-width:640px){.nr-panel{grid-template-columns:1fr}.nr-detail{grid-template-columns:1fr;margin-left:0}}

@@ -74,15 +74,35 @@
     function list(config) {
       try { const v = JSON.parse(config.autoBackupsJson?.value || '[]'); return Array.isArray(v) ? v : [] } catch (e) { return [] }
     }
-    function saveAuto(config, reason) {
+    // 控えに入っている「消したら戻したいもの」＝NGの登録と組み合わせルール。
+    // 一時停止は登録先が移るだけなので、同じものとして数える。
+    function entriesOf(snap) {
+      const out = new Set()
+      const json = v => { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : [] } catch (e) { return [] } }
+      for (const [key, v] of Object.entries(snap?.values || {})) {
+        if (Array.isArray(v)) for (const x of v) out.add(key + ':' + (x === Object(x) ? x.value : x))
+        else if (key === 'pausedNgEntriesJson') for (const p of json(v)) out.add(p.store + ':' + p.value)
+        else if (key === 'advancedNgRulesJson') for (const r of json(v)) out.add('rule:' + r.id + ':' + JSON.stringify(r.expression))
+      }
+      return out
+    }
+    // 直前の控えを捨てても何も失われないか（中身がすべて、次の控えかその1つ前に残る）。
+    function replaceable(previous, next, older) {
+      const a = entriesOf(next), b = entriesOf(older)
+      for (const e of entriesOf(previous)) if (!a.has(e) && !b.has(e)) return false
+      return true
+    }
+    function saveAuto(config, reason, taken) {
       if (!config.autoBackupsJson) return
-      const snap = snapshot(config)
+      const snap = taken || snapshot(config)
       snap.reason = reason || ''
       const all = list(config)
       const body = JSON.stringify(snap.values)
       if (all[0] && JSON.stringify(all[0].values) === body) return
-      // 30分以内の控えは置き換える（細かい変更で控えが埋まらないように）
-      if (all[0] && snap.savedAt - all[0].savedAt < 30 * 60 * 1000 && all[0].reason !== 'before-restore') all.shift()
+      // 30分以内の控えは置き換える（細かい変更で控えが埋まらないように）。
+      // ただし、消したNGがそこにしか残っていないときは置き換えない。
+      if (all[0] && snap.savedAt - all[0].savedAt < 30 * 60 * 1000 && all[0].reason !== 'before-restore'
+          && replaceable(all[0], snap, all[1])) all.shift()
       all.unshift(snap)
       config.autoBackupsJson.value = JSON.stringify(all.slice(0, MAX_AUTO))
     }
@@ -90,9 +110,13 @@
     function watch(config, delayMs) {
       if (!config.autoBackupsJson || config._nrnBackupWatching || typeof setTimeout !== 'function') return
       config._nrnBackupWatching = true
+      // 開いた直後の状態を覚えておき、最初の変更のときに先に控える
+      // （更新後、最初の操作が削除でも戻せるように。開いただけでは書き込まない）。
+      let opened = null
+      try { const s = snapshot(config); if (entriesOf(s).size) opened = s } catch (e) {}
       const later = () => {
         if (timer) clearTimeout(timer)
-        timer = setTimeout(() => { timer = null; try { saveAuto(config, 'auto') } catch (e) {} }, delayMs ?? 5000)
+        timer = setTimeout(() => { timer = null; try { if (opened) { saveAuto(config, 'auto', opened); opened = null } saveAuto(config, 'auto') } catch (e) {} }, delayMs ?? 5000)
       }
       for (const s of stores(config)) s.on?.('changed', later)
     }
