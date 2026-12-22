@@ -160,7 +160,7 @@
     }
 
     const CSS = `
-.nrn-health-notice { position: fixed; right: 8px; bottom: 120px; z-index: 2147483000; max-width: 360px;
+.nrn-health-notice { position: fixed; right: 8px; bottom: 120px; z-index: 5999000; max-width: 360px;
   padding: 10px 12px; border-radius: 8px; background: #3a2a00; color: #fff3cd; border: 1px solid #c99a00;
   font: 13px/1.5 sans-serif; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
 .nrn-health-title { font-weight: bold; margin-bottom: 4px; }
