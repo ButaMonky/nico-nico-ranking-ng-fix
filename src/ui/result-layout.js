@@ -119,7 +119,8 @@
   grid-column: 1; grid-row: 1 / -1; align-self: start;
 }
 [data-nrn-result-layout="list"] .nrn-card-body > :not(.nrn-thumb-anchor-wrap) { grid-column: 2; align-self: start; }
-[data-nrn-result-layout="list"] .nrn-card-body > a[data-group-ignore] {
+[data-nrn-result-layout="list"] .nrn-card-body > a[data-group-ignore],
+[data-nrn-result-layout="list"] .nrn-card-body > .nrn-cb-ownerline > a[data-group-ignore] {
   font-size: clamp(12px, calc((var(--nrn-thumb-width) - 320px) * 9999), 14px);
 }
 [data-nrn-result-layout="list"] .nrn-card-body > .nrn-movie-title {

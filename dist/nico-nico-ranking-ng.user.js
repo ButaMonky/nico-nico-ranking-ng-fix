@@ -6,7 +6,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.14
+// @version      161.15
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -210,7 +210,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.14'
+  var NRN_VERSION = '161.15'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -8991,7 +8991,8 @@ html[data-nrn-ui-theme="dark"] .nrn-contributor-ng-name-button:hover {
   grid-column: 1; grid-row: 1 / -1; align-self: start;
 }
 [data-nrn-result-layout="list"] .nrn-card-body > :not(.nrn-thumb-anchor-wrap) { grid-column: 2; align-self: start; }
-[data-nrn-result-layout="list"] .nrn-card-body > a[data-group-ignore] {
+[data-nrn-result-layout="list"] .nrn-card-body > a[data-group-ignore],
+[data-nrn-result-layout="list"] .nrn-card-body > .nrn-cb-ownerline > a[data-group-ignore] {
   font-size: clamp(12px, calc((var(--nrn-thumb-width) - 320px) * 9999), 14px);
 }
 [data-nrn-result-layout="list"] .nrn-card-body > .nrn-movie-title {
@@ -12517,6 +12518,11 @@ a.nrn-parsed[data-anchor-detail="nicoad"] > .nrn-movie-info-toggle { background:
 .nrn-cb-selfad[data-confidence="name"] { background:rgba(255,255,255,.95); color:#a34a00; }
 .nrn-cb-info { display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; margin-top:6px; font-size:12px; color:var(--nrn-ui-sub); line-height:1.4; }
 .nrn-cb-info[hidden] { display:none; }
+/* タグロック数は投稿者名の隣。投稿者の行を横並びにして、ほかの行は1行ずつ使う。 */
+.nrn-cb-ownerline { display:flex !important; flex-flow:row wrap !important; align-items:center !important; align-content:flex-start !important; justify-content:flex-start !important; column-gap:8px; min-width:0; }
+.nrn-cb-ownerline > * { flex:0 0 100%; min-width:0; }
+.nrn-cb-ownerline > :is(a[href*="/user/"], a[href*="/channel/"], .nrn-owner-text) { flex:0 1 auto; max-width:calc(100% - 72px); }
+.nrn-cb-ownerline > .nrn-cb-info { flex:0 1 auto; max-width:100%; margin-top:0; }
 .nrn-cb-chip { display:inline-flex; align-items:center; gap:3px; height:20px; padding:0 6px; border-radius:4px; background:var(--nrn-ui-bg2); color:var(--nrn-ui-text); font-size:11px; white-space:nowrap; }
 .nrn-cb-chip.lock { background:var(--nrn-ui-ng-soft); color:var(--nrn-ui-ng); font-weight:700; }
 .nrn-cb-chip.hit { outline:1px solid #e0b000; background:#ffe29a; color:#612e00; }
@@ -12572,8 +12578,43 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       }
       return null
     }
-    // 1行の情報を置く場所。縦長のカードは題名のすぐ下（日付の上）にそろえる。
+    // 画面に出ている投稿者の行。本家の行を差し替えたときは差し替えた方を使う。
+    function ownerElem(root) {
+      return Array.from(root.elem.querySelectorAll('a[href*="/user/"], a[href*="/channel/"], .nrn-owner-text'))
+        .find(el => !el.matches('.nrn-owner-replaced') && !el.closest('.nrn-movie-info-container')
+          && (!el.matches('.nrn-owner-text') || el.textContent.trim())) || null
+    }
+    const isColumn = el => {
+      const style = el.ownerDocument.defaultView.getComputedStyle(el)
+      return style.display.endsWith('flex') && style.flexDirection === 'column'
+    }
+    // このスクリプトが作った投稿者の行（追加カード・差し替えた行）で、縦の列に直接置いたもの。
+    // 1つの箱に入れてから横並びにするので、列そのものは変えない。
+    const canWrap = el => el.parentElement.matches('.nrn-card-body')
+      || (el.matches('.nrn-compact-owner') && isColumn(el.parentElement))
+    // 本家の行の親を横並びにしてよいのは、高さに上限のない縦並びだけ。
+    // 上限があると中の要素が縮まなくなり、下の行が隠れる。題名の段落なども対象にしない。
+    function canBeLine(el, root) {
+      if (el === root.elem) return false
+      if (el.classList.contains('nrn-cb-ownerline')) return true
+      return isColumn(el) && el.ownerDocument.defaultView.getComputedStyle(el).maxHeight === 'none'
+    }
+    // 投稿者の隣に置く。本家の行は動かせない（React が管理している）ので、親を横並びにする。
+    function ownerPlace(root) {
+      const owner = ownerElem(root)
+      if (!owner) return null
+      let line = owner.parentElement
+      if (!line.classList.contains('nrn-cb-ownerline') && canWrap(owner)) {
+        const box = line.ownerDocument.createElement('div')
+        owner.before(box); box.append(owner); line = box
+      } else if (!canBeLine(line, root)) return null
+      line.classList.add('nrn-cb-ownerline')
+      return {owner, line}
+    }
+    // 1行の情報を置く場所。投稿者の行が無いカードは、縦長なら題名のすぐ下（日付の上）にそろえる。
     function infoPlace(root) {
+      const beside = ownerPlace(root)
+      if (beside) return {after:beside.owner}
       const link = titleLink(root)
       if (link && link !== root.elem && !hasThumb(link) && hasThumb(link.previousElementSibling)) return {after:link}
       const body = root.elem.querySelector('.nrn-card-body') || textColumn(root)
@@ -12623,6 +12664,12 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
         if (place.after) { if (info.previousElementSibling !== place.after) place.after.after(info) }
         else if (info.parentElement !== place.append) place.append.append(info)
         info.replaceChildren(...chips, tags || '')
+      }
+      // 投稿者の行は後から足されたり差し替えられたりするので、そのときは置き直す。
+      const needsMove = () => {
+        const owner = info && ownerElem(root)
+        if (!owner || owner.nextElementSibling === info) return false
+        return owner.parentElement === info.parentElement || canWrap(owner) || canBeLine(owner.parentElement, root)
       }
       function renderReason() {
         const visibleNg = movie.ng && root.elem.classList.contains('nrn-is-ng') && !root.elem.classList.contains('nrn-hide')
@@ -12691,9 +12738,13 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       // 表示状態（nrn-hide / nrn-is-ng）が変わったら印を出し直す
       const classObserver = new MutationObserver(schedule)
       classObserver.observe(root.elem, {attributes:true, attributeFilter:['class']})
+      const ownerObserver = new MutationObserver(() => { if (needsMove()) schedule() })
+      ownerObserver.observe(root.elem, {childList:true, subtree:true, attributes:true, attributeFilter:['class']})
+      movie.on('contributorChanged', schedule)
       schedule()
       root._disposeBadges = () => {
-        nrnCancelFrame(frame); classObserver.disconnect(); pop?.close()
+        nrnCancelFrame(frame); classObserver.disconnect(); ownerObserver.disconnect(); pop?.close()
+        movie.off('contributorChanged', schedule)
         for (const ev of movieEvents) movie.off(ev, schedule)
         for (const k of configKeys) config[k]?.off('changed', schedule)
         reason?.remove(); selfad?.remove(); info?.remove()
