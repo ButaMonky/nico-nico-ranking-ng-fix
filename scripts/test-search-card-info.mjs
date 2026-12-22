@@ -50,10 +50,14 @@ try {
     const root = document.querySelector(`[data-decoration-video-id="${id}"]`), line = root.querySelector('.nrn-cn-line');
     return [line?.querySelectorAll('button').length, line?.parentElement.className.split(' ')[0], Boolean(line?.closest('a, .thumb'))];
   }, id);
-  assert.deepEqual(await spot('sm1'), [2, 'foot', false]);
-  await page.evaluate(() => { document.querySelector('[data-decoration-video-id="sm1"]').dataset.nrnResultLayout = 'tile'; });
-  await page.waitForFunction(() => document.querySelector('[data-decoration-video-id="sm1"] .meta > .nrn-cn-line'));
-  assert.deepEqual(await spot('sm1'), [2, 'meta', false]);
+  const show = async (mode, parent) => {
+    await page.evaluate(mode => { document.querySelector('[data-decoration-video-id="sm1"]').dataset.nrnResultLayout = mode; }, mode);
+    await page.waitForFunction(parent => document.querySelector(`[data-decoration-video-id="sm1"] .${parent} > .nrn-cn-line`), parent, {timeout:5000});
+    assert.deepEqual(await spot('sm1'), [2, parent, false]);
+  };
+  await show('list', 'foot');
+  await show('tile', 'meta');
+  await show('list', 'foot');
   assert.deepEqual(errors, []);
   console.log('Search card info PASS');
 } finally { await browser.close(); }
