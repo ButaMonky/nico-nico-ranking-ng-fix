@@ -4356,6 +4356,16 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       }
       return {status:'ok', items}
     }
+    // 控えが間に合わなかったとき（スクリプトの起動が遅い環境）は、同じページのHTMLを
+    // もう一度取りに行って読む。失敗は null。
+    async function refetch(url, win) {
+      try {
+        const res = await Network.fetchResponse(url, {credentials:'same-origin'}, 8000)
+        if (!res.ok) return null
+        const doc = new win.DOMParser().parseFromString(await res.text(), 'text/html')
+        return readDocument(doc).status === 'ok' ? doc : null
+      } catch (_) { return null }
+    }
     // Injected cards keep the normalized item of the exact video they render.
     const injected = new WeakMap()
     function register(root, normalized) {
@@ -4393,7 +4403,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       for (const field of fields) if (source[field] !== null && source[field] !== undefined) values[field] = source[field]
       return values
     }
-    return {capture, fields, normalize, tryNormalize, count, timestamp, valueOf, itemsOf, readDocument, register, fromRoot, valuesById, valuesFor}
+    return {capture, refetch, fields, normalize, tryNormalize, count, timestamp, valueOf, itemsOf, readDocument, register, fromRoot, valuesById, valuesFor}
   })()
   // ────────────────────────────────────────────────────────────
   // 【ファイル】src/data/owner-resolver.js
@@ -16278,6 +16288,15 @@ var CardActions = (function () {
         refreshSearchOwners(rows) {
           for (const row of rows) applySearchOwner(row.movie.id, OwnerEvidence.fromRow(row))
         },
+        // 161.8: 後から届いた初回検索データ（取り直し分）を、作成済みと今後の動画に反映する
+        applyInitialData(owners, values) {
+          this.initialOwners = owners
+          this.initialSearchValues = values
+          for (const [id, movie] of movies._idToMovie) {
+            applySearchOwner(id, owners.get(id))
+            movie.observeSearchFields(values.get(id) || {}, 'search')
+          }
+        },
         createMovies(resultsOfParsing) {
           movies.setIfAbsent(resultsOfParsing.map(function(r) {
             return new Movie(r.movie.id, r.movie.title)
@@ -21194,11 +21213,15 @@ var CardActions = (function () {
       try {
         const initialSourceUrl = initialDocumentUrl
         let initialOwners = OwnerEvidence.initialDocument(document)
-        const initialSearchItems = SearchItemAdapter.readDocument(document).items
+        const initialRead = SearchItemAdapter.readDocument(document)
+        const initialSearchItems = initialRead.items
         let initialSearchValues = SearchItemAdapter.valuesById(initialSearchItems)
         // BRUSH-064: only the first document of a search/tag route carries
         // server-response; SPA-entered routes are not checked.
-        let initialPageData = SearchPage.is(location) ? {checked:true, items:initialSearchItems.length} : null
+        let initialPageData = SearchPage.is(location) ? {checked:true, items:initialSearchItems.length, source:'document'} : null
+        // 161.8: 起動が遅くて最初の検索データを読めなかったら、同じページを1回だけ取り直す。
+        const refetched = SearchPage.is(location) && initialRead.status === 'missing' && initialSourceUrl === location.href
+          ? SearchItemAdapter.refetch(initialSourceUrl, window) : null
         const config = new Config(gmGetValue(), gmSetValue())
         await config.sync()
         if (typeof nrnSetConsoleConfig === 'function') nrnSetConsoleConfig(config)
@@ -21257,6 +21280,15 @@ var CardActions = (function () {
             model.initialSearchValues = initialSourceUrl === location.href ? initialSearchValues : null
             initialOwners = null
             initialSearchValues = null
+            if (refetched && initialSourceUrl === location.href) {
+              const target = model, health = initialPageData
+              refetched.then(doc => {
+                if (!doc || page._disposed || initialSourceUrl !== location.href) return
+                const items = SearchItemAdapter.readDocument(doc).items
+                if (health) { health.items = items.length; health.source = 'refetch' }
+                target.applyInitialData(OwnerEvidence.initialDocument(doc), SearchItemAdapter.valuesById(items))
+              }).catch(e => console.warn('[NicoNicoRankingNG pageData]', e))
+            }
             // BRUSH-060: learn/forget NG verdicts as each new movie settles.
             const createMovies = model.createMovies
             model.createMovies = function(rows) {

@@ -7,11 +7,15 @@
       try {
         const initialSourceUrl = initialDocumentUrl
         let initialOwners = OwnerEvidence.initialDocument(document)
-        const initialSearchItems = SearchItemAdapter.readDocument(document).items
+        const initialRead = SearchItemAdapter.readDocument(document)
+        const initialSearchItems = initialRead.items
         let initialSearchValues = SearchItemAdapter.valuesById(initialSearchItems)
         // BRUSH-064: only the first document of a search/tag route carries
         // server-response; SPA-entered routes are not checked.
-        let initialPageData = SearchPage.is(location) ? {checked:true, items:initialSearchItems.length} : null
+        let initialPageData = SearchPage.is(location) ? {checked:true, items:initialSearchItems.length, source:'document'} : null
+        // 161.8: 起動が遅くて最初の検索データを読めなかったら、同じページを1回だけ取り直す。
+        const refetched = SearchPage.is(location) && initialRead.status === 'missing' && initialSourceUrl === location.href
+          ? SearchItemAdapter.refetch(initialSourceUrl, window) : null
         const config = new Config(gmGetValue(), gmSetValue())
         await config.sync()
         if (typeof nrnSetConsoleConfig === 'function') nrnSetConsoleConfig(config)
@@ -70,6 +74,15 @@
             model.initialSearchValues = initialSourceUrl === location.href ? initialSearchValues : null
             initialOwners = null
             initialSearchValues = null
+            if (refetched && initialSourceUrl === location.href) {
+              const target = model, health = initialPageData
+              refetched.then(doc => {
+                if (!doc || page._disposed || initialSourceUrl !== location.href) return
+                const items = SearchItemAdapter.readDocument(doc).items
+                if (health) { health.items = items.length; health.source = 'refetch' }
+                target.applyInitialData(OwnerEvidence.initialDocument(doc), SearchItemAdapter.valuesById(items))
+              }).catch(e => console.warn('[NicoNicoRankingNG pageData]', e))
+            }
             // BRUSH-060: learn/forget NG verdicts as each new movie settles.
             const createMovies = model.createMovies
             model.createMovies = function(rows) {

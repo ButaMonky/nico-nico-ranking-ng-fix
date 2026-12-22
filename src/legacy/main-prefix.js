@@ -179,6 +179,15 @@
         refreshSearchOwners(rows) {
           for (const row of rows) applySearchOwner(row.movie.id, OwnerEvidence.fromRow(row))
         },
+        // 161.8: 後から届いた初回検索データ（取り直し分）を、作成済みと今後の動画に反映する
+        applyInitialData(owners, values) {
+          this.initialOwners = owners
+          this.initialSearchValues = values
+          for (const [id, movie] of movies._idToMovie) {
+            applySearchOwner(id, owners.get(id))
+            movie.observeSearchFields(values.get(id) || {}, 'search')
+          }
+        },
         createMovies(resultsOfParsing) {
           movies.setIfAbsent(resultsOfParsing.map(function(r) {
             return new Movie(r.movie.id, r.movie.title)

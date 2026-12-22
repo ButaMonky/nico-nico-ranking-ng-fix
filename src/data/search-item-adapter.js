@@ -99,6 +99,16 @@
       }
       return {status:'ok', items}
     }
+    // 控えが間に合わなかったとき（スクリプトの起動が遅い環境）は、同じページのHTMLを
+    // もう一度取りに行って読む。失敗は null。
+    async function refetch(url, win) {
+      try {
+        const res = await Network.fetchResponse(url, {credentials:'same-origin'}, 8000)
+        if (!res.ok) return null
+        const doc = new win.DOMParser().parseFromString(await res.text(), 'text/html')
+        return readDocument(doc).status === 'ok' ? doc : null
+      } catch (_) { return null }
+    }
     // Injected cards keep the normalized item of the exact video they render.
     const injected = new WeakMap()
     function register(root, normalized) {
@@ -136,5 +146,5 @@
       for (const field of fields) if (source[field] !== null && source[field] !== undefined) values[field] = source[field]
       return values
     }
-    return {capture, fields, normalize, tryNormalize, count, timestamp, valueOf, itemsOf, readDocument, register, fromRoot, valuesById, valuesFor}
+    return {capture, refetch, fields, normalize, tryNormalize, count, timestamp, valueOf, itemsOf, readDocument, register, fromRoot, valuesById, valuesFor}
   })()
