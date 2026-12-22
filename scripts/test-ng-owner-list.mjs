@@ -31,8 +31,10 @@ try {
   });
   await page.addInitScript(xmls => {
     const settings = {ngTitles:'["NG対象"]'};
-    window.GM_getValue = (k, f) => k in settings ? settings[k] : f;
-    window.GM_setValue = (k, v) => { settings[k] = v; }; window.GM_openInTab = () => {};
+    // 再読み込みをまたいで残るように sessionStorage に置く
+    const saved = JSON.parse(sessionStorage.getItem('gm') || '{}');
+    window.GM_getValue = (k, f) => k in saved ? saved[k] : k in settings ? settings[k] : f;
+    window.GM_setValue = (k, v) => { saved[k] = v; sessionStorage.setItem('gm', JSON.stringify(saved)); }; window.GM_openInTab = () => {};
     window.GM_xmlhttpRequest = o => {
       const id = String(o.url).match(/getthumbinfo\/(\w+)/)?.[1];
       setTimeout(() => o.onload?.({status:id ? 200 : 404, responseText:xmls[id] || ''}), 10);
@@ -43,12 +45,16 @@ try {
   await page.addScriptTag({content:source});
   await page.waitForFunction(() => document.querySelectorAll('[data-decoration-video-id].nrn-hide').length === 4, null, {timeout:10000});
   await page.waitForTimeout(500);
-  assert.deepEqual(asked, [], 'no follower lookup until the list is opened');
+  // 開かなくても、フォロワーが多い投稿者を隠していれば警告する
+  await page.waitForFunction(() => document.querySelector('.nrn-hm-warnmark')?.textContent.includes('1'));
+  assert.deepEqual([...asked].sort(), ['11', '22', '33']);
+  await page.getByRole('button', {name:'確認する'}).waitFor();
   await page.locator('#nrn-header-ng-menu').click();
   await page.getByRole('menuitem', {name:/NGされた投稿者を見る/}).click();
   await page.waitForFunction(() => document.querySelectorAll('.nrn-ol-followers')[0]?.textContent.includes('12,345'));
   const names = await page.locator('.nrn-ol-name').allTextContents();
   assert.deepEqual(names, ['投稿者B', '投稿者A', '投稿者C']);
+  assert.equal(await page.getByRole('button', {name:/並べ替え/}).count(), 0);
   // 名前の横にアイコン（APIのもの、無ければIDから作るCDNの画像）
   await page.waitForFunction(() => [...document.querySelectorAll('.nrn-ol-icon')].every(i => i.dataset.nrnIconState === 'loaded'));
   const icons = await page.locator('.nrn-ol-icon').evaluateAll(list => list.map(i => i.src));
@@ -63,12 +69,52 @@ try {
   assert.equal(await page.locator('.nrn-ol-row.allowed').count(), 1);
   await page.getByRole('button', {name:'投稿者Aの必ず表示を戻す'}).click();
   await page.waitForFunction(() => document.querySelector('[data-decoration-video-id="sm1"]').classList.contains('nrn-hide'));
+  // 人数の境目は自由に変えられる（超えたときだけ警告）
+  const limit = page.getByRole('spinbutton', {name:'警告するフォロワー数'});
+  assert.equal(await limit.inputValue(), '10');
+  assert.equal(await page.locator('.nrn-ol-row.warn').count(), 1);
+  await limit.fill('4'); await limit.press('Tab');
+  await page.waitForFunction(() => document.querySelector('.nrn-hm-warnmark')?.textContent.includes('2'));
+  assert.equal(await page.locator('.nrn-ol-row.warn').count(), 2);
+  await limit.fill('12345'); await limit.press('Tab');
+  await page.waitForFunction(() => !document.querySelector('.nrn-hm-warnmark'));
+  // 「今後は表示しない」は警告だけを消す。「ユーザーIDをNG」はIDを登録し、警告もしない。どちらも取り消せる。
+  await limit.fill('10'); await limit.press('Tab');
+  const warned = () => page.waitForFunction(() => document.querySelector('.nrn-hm-warnmark') && document.querySelector('.nrn-ol-row.warn'));
+  const quiet = () => page.waitForFunction(() => !document.querySelector('.nrn-hm-warnmark') && !document.querySelector('.nrn-ol-row.warn'));
+  await warned();
+  const press = name => page.getByRole('button', {name}).click();
+  await press('投稿者Bのユーザー IDをNG'.replace(' ', ''));
+  await quiet();
+  assert.match(await page.evaluate(() => sessionStorage.getItem('gm')), /ngUserIds[^\]]*22/);
+  await press('投稿者BのIDのNGを取り消す');
+  await warned();
+  await press('投稿者Bの警告を今後は表示しない');
+  await quiet();
+  assert.equal(await page.locator('[data-decoration-video-id="sm2"].nrn-hide').count(), 1, 'the NG itself stays');
+  assert.doesNotMatch(await page.evaluate(() => sessionStorage.getItem('gm')), /ngUserIds[^\]]*22/);
+  await press('投稿者Bの警告を戻す');
+  await warned();
+  await press('投稿者Bの警告を今後は表示しない');
+  await quiet();
   // 開き直しても取り直さない
   const count = asked.length;
   await page.keyboard.press('Escape');
   await page.locator('#nrn-header-ng-menu').click();
   await page.getByRole('menuitem', {name:/NGされた投稿者を見る/}).click();
   await page.waitForTimeout(300);
+  assert.equal(asked.length, count);
+  // ページを読み直しても、1日は保存した結果を使う
+  await page.waitForTimeout(1500);
+  await page.reload();
+  await page.addScriptTag({content:source});
+  await page.waitForFunction(() => document.querySelectorAll('[data-decoration-video-id].nrn-hide').length === 4, null, {timeout:10000});
+  await page.locator('#nrn-header-ng-menu').click();
+  await page.getByRole('menuitem', {name:/NGされた投稿者を見る/}).click();
+  await page.waitForFunction(() => document.querySelector('.nrn-ol-followers')?.textContent.includes('12,345'));
+  assert.deepEqual(await page.locator('.nrn-ol-name').allTextContents(), ['投稿者B', '投稿者A', '投稿者C']);
+  assert.equal(await page.locator('.nrn-ol-confirmed:visible').count(), 1);
+  assert.equal(await page.locator('.nrn-hm-warnmark').count(), 0, 'the choice survives a reload');
   assert.equal(asked.length, count);
   assert.deepEqual(errors, []);
   console.log('NG owner list PASS');

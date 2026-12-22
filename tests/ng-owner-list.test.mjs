@@ -26,7 +26,7 @@ test('owner list: page NG movies and autofill-excluded candidates are grouped by
       {id:'sm6', title:'f', owner:{type:'user', id:9}},
     ],
   };
-  const config = {allowUserIds:{set:new Set([9])}, allowChannelIds:{set:new Set()}};
+  const config = {allowUserIds:{set:new Set([9])}, allowChannelIds:{set:new Set()}, ngUserIds:{set:new Set()}, ngChannelIds:{set:new Set()}};
   const {rows, unknown, pending} = context.result.collect(page, {movies, config});
   assert.deepEqual(Array.from(rows, r => [r.key, r.videos.length]), [['user:1', 2], ['channel:7', 1]]);
   assert.equal(unknown, 1);

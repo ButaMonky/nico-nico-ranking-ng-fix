@@ -133,6 +133,11 @@
       this.addToNgLockedTags = store('addToNgLockedTags', false);
       this.unknownContributorMovieVisible = store('unknownContributorMovieVisible', true);
       this.ngDeletedAccountMovies = store('ngDeletedAccountMovies', true);
+      // 161.8: フォロワーがこの人数を超える投稿者を隠していたら警告する
+      this.followerWarnEnabled = store('followerWarnEnabled', true);
+      this.followerWarnThreshold = store('followerWarnThreshold', 10);
+      // 「今後は表示しない」にした投稿者。フォロワーが多くても警告しない（NGの設定は変えない）。
+      this.followerWarnIgnoreIds = arrayStore('followerWarnIgnoreIds');
       this.ngLockedTagCountEnabled = store('ngLockedTagCountEnabled', false);
       this.ngLockedTagCountThreshold = store('ngLockedTagCountThreshold', 5);
       // v11: 複合NGルール。ルール間OR / ルール内AND。
@@ -235,6 +240,9 @@
         this.addToNgLockedTags.sync(),
         this.unknownContributorMovieVisible.sync(),
         this.ngDeletedAccountMovies.sync(),
+        this.followerWarnEnabled.sync(),
+        this.followerWarnThreshold.sync(),
+        this.followerWarnIgnoreIds.sync(),
         this.ngLockedTagCountEnabled.sync(),
         this.ngLockedTagCountThreshold.sync(),
         this.advancedNgRulesEnabled.sync(),

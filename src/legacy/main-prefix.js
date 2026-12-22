@@ -179,6 +179,15 @@
         refreshSearchOwners(rows) {
           for (const row of rows) applySearchOwner(row.movie.id, OwnerEvidence.fromRow(row))
         },
+        // 161.8: 後から届いた初回検索データ（取り直し分）を、作成済みと今後の動画に反映する
+        applyInitialData(owners, values) {
+          this.initialOwners = owners
+          this.initialSearchValues = values
+          for (const [id, movie] of movies._idToMovie) {
+            applySearchOwner(id, owners.get(id))
+            movie.observeSearchFields(values.get(id) || {}, 'search')
+          }
+        },
         createMovies(resultsOfParsing) {
           movies.setIfAbsent(resultsOfParsing.map(function(r) {
             return new Movie(r.movie.id, r.movie.title)
@@ -218,6 +227,10 @@
             configBar.headerElem = page._headerMenu.elem
             page.addConfigBar(configBar)
           }
+          // 161.8: フォロワーが多い投稿者を隠していたら、ヘッダーで警告する
+          page._followerWatch?.dispose()
+          page._followerWatch = typeof NgOwnerList !== 'undefined' && page._headerMenu
+            ? NgOwnerList.watch(page, model, (n, waiting) => page._headerMenu?.setWarning(n, waiting)) : null
           // BRUSH-066: keep the NG count beside "NG動画を表示" current.
           var cancel = null
           var lastCount = -1
@@ -234,6 +247,7 @@
             configBar.setNgCount(ids.size, model.config.ngMovieVisible.value, excluded)
             page._headerMenu?.setCount(ids.size, model.config.ngMovieVisible.value, excluded)
             if (ids.size !== lastCount) { lastCount = ids.size; page._onNgCountChanged?.() }
+            page._followerWatch?.update()
           }
           var schedule = function() { if (!cancel && !page._disposed) cancel = nrnRequestFrame(update) }
           model.movieViewModes.on('movieViewModeChanged', schedule)
