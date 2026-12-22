@@ -63,6 +63,7 @@ src/app/start.js            Main.main() })()           ← 全体の終わり
 | 中身 | `ng/ng-actions.js` | NGの追加・取り消し・最近の履歴、動画が隠れている理由（キーとラベル）、ページの理由ごとの件数 |
 | 中身 | `ng/screen-scope.js` | 画面の種類・検索ごとに NG／補充を使うか（設定の「画面ごとの設定」とヘッダーの一時停止）、検索ごとの補充数 |
 | 中身 | `ng/rule-meta.js` | ルールごとの追加設定（効く画面・隠し方・期限・フォルダ・メモ・一致のしかた・例外）。`config.ruleMetaJson` に「保存先:値」のキーで保存。判定は `legacy/movie-models.js` の `_updateNg`（例外と効く画面）と `_matchedNgTitle`／`Contributor._getNewNgName`（一致のしかた） |
+| 中身 | `ng/auto-allow.js` | 例外（必ず表示）の自動登録。nvapi からフォロー・マイリスト・あとで見る・いいねの投稿者を読み、`config.autoAllowDataJson` に保存（取り込む元と外した相手は `autoAllowSourcesJson`）。判定は `Movie._allowReason`、読み込む前の除外は `AutoAllow.mayShow`。設定画面の小さな1ページも持つ |
 | 中身 | `core/settings-backup.js` | 設定のまるごと書き出し・読み込み（追加／置き換え）・自動の控え（最大5件）・初期化。視聴済みとNG記憶は入れない |
 | 見た目 | `ui/kit.js` | 共通部品：要素の作成、色の変数（ダーク対応）、ポップオーバー、シート、お知らせ |
 | 見た目 | `ui/header-menu.js` | ヘッダーの「NG ○件 ▾」とメニュー |

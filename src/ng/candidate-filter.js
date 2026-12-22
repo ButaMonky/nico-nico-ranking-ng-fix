@@ -8,7 +8,14 @@
   // guarantee for speed and is bounded by TTL and reason validity.
   // Search owner/tag evidence is deliberately left unknown here.
   var CandidateFilter = (function() {
+    // 161.4: 例外で表示される可能性がある候補は、ここでは落とさず詳しい判定に回す
     function reason(item, config) {
+      const found = rawReason(item, config)
+      if (!found || typeof AutoAllow === 'undefined') return found
+      const owner = item.__nrnSearchItem?.videoId === item.id ? item.__nrnSearchItem.owner : null
+      return AutoAllow.mayShow(config, owner, found === 'movieId') ? null : found
+    }
+    function rawReason(item, config) {
       if (!item || typeof item.id !== 'string' || !/^(sm|so|nm|ss)[0-9]+$/.test(item.id)) return null
       if (config?.ngMovies?.set.has(item.id)) return 'movieId'
       // BRUSH-060: an earlier settled NG verdict whose reason is still in the

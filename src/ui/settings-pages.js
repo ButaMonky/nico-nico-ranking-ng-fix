@@ -177,6 +177,7 @@
       if (searches) mountDisabledSearches(doc, config, searches)
       const targets = doc.getElementById('searchTargetHost'); if (targets && config.searchOverridesJson) mountSearchTargets(doc, config, targets)
       const backup = doc.getElementById('backupHost'); if (backup && config.autoBackupsJson && typeof SettingsBackup !== 'undefined') mountBackup(doc, config, backup)
+      const auto = doc.getElementById('autoAllowHost'); if (auto && config.autoAllowDataJson && typeof AutoAllow !== 'undefined') AutoAllow.mount(doc, config, auto)
       const count = doc.getElementById('navRuleCount'); if (count) count.textContent = String(ruleCount(config))
       const version = doc.getElementById('navVersion'); if (version) version.textContent = NRN_VERSION
       return {renderHome}

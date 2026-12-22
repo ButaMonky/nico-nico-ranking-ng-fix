@@ -822,6 +822,13 @@
       <div id=homeHost></div>
       </section>
       <section data-tab-panel=rules><div class=pageHead><h2>NGルール</h2><p>すべてのNGを1つの一覧で</p></div>
+      <details class=card>
+        <summary>必ず表示の自動登録（フォロー・マイリスト・あとで見る・いいね）</summary>
+        <div class=sectionBody>
+          <div class=hint data-keywords="ホワイトリスト 例外 自動 フォロー マイリスト あとで見る いいね 取り込み">選んだ相手の動画は、NGのルールに当たっても隠しません。手でNGにした動画と投稿者は隠したままです。1日1回自動で取り込みます。</div>
+          <div id=autoAllowHost></div>
+        </div>
+      </details>
       <div id=ngRuleListHost></div>
         <div class=card style="padding:12px 16px;display:flex;align-items:center;gap:12px"><span class=muted style="flex:1">条件の組み合わせを細かく編集したり、以前の一覧で直接編集したりするときは</span><button type=button data-goto=filter>詳しい編集を開く</button></div>
       </section>

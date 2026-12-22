@@ -228,9 +228,22 @@
     // NG video IDs, NG user/channel IDs and NG title words hide it before the
     // first paint too, with no detail request and no memory needed.
     const OWNER_ID = /\/user\/(\d+)|ch\.nicovideo\.jp\/ch(\d+)/
+    // 161.4: 例外の投稿者のカードは描画前に隠さない
+    const allowedCard = function(el, id, rules) {
+      if (!rules?.allow || (!rules.allow.manual.size && !rules.allow.auto.size)) return false
+      for (const a of el.querySelectorAll('a[href*="/user/"], a[href*="ch.nicovideo.jp/ch"]')) {
+        const m = OWNER_ID.exec(a.getAttribute('href') || '')
+        const owner = m && (m[1] || m[2])
+        if (!owner) continue
+        if (rules.allow.manual.has(owner)) return true
+        if (rules.allow.auto.has(owner) && !rules.movies.has(id) && !rules.owners.has(owner)) return true
+      }
+      return false
+    }
     const domMatch = function(el, id, rules) {
       if (!rules) return false
       if (rules.movies.has(id)) return true
+      if (allowedCard(el, id, rules)) return false
       if (rules.owners.size) {
         for (const a of el.querySelectorAll('a[href*="/user/"], a[href*="ch.nicovideo.jp/ch"]')) {
           const m = OWNER_ID.exec(a.getAttribute('href') || '')
@@ -255,7 +268,7 @@
       const apply = el => {
         if (el.dataset.nrnAutofill === 'true' || el.hasAttribute(PREHIDE_ATTR)) return
         const id = el.getAttribute('data-decoration-video-id')
-        if (id && (hidden.has(id) || domMatch(el, id, rules))) {
+        if (id && ((hidden.has(id) && !allowedCard(el, id, rules)) || domMatch(el, id, rules))) {
           el.setAttribute(PREHIDE_ATTR, ''); stats.prehidden++; ensureStyleFn?.()
           if (!prehidden.has(id)) prehidden.set(id, new Set())
           prehidden.get(id).add(el)
@@ -272,6 +285,7 @@
     const domRulesFromRaw = function(read) {
       const list = key => { try { const v = JSON.parse(read(key, '[]')); return Array.isArray(v) ? v.map(valueOf) : [] } catch (e) { return [] } }
       return {
+        allow: typeof AutoAllow !== 'undefined' ? AutoAllow.rawOwnerIds(read) : null,
         movies: new Set(list('ngMovies').map(String)),
         owners: new Set([...list('ngUserIds'), ...list('ngChannelIds')].map(String)),
         titles: list('ngTitles').filter(v => typeof v === 'string' && v).map(v => v.toUpperCase()),
@@ -279,6 +293,7 @@
     }
     const domRulesFromConfig = function(config) {
       return {
+        allow: typeof AutoAllow !== 'undefined' ? AutoAllow.rawOwnerIds((key, fallback) => config[key]?.arrayWithText ? JSON.stringify(config[key].array) : config[key]?.value ?? fallback) : null,
         movies: new Set(config.ngMovies.array.map(String)),
         owners: new Set([...config.ngUserIds.array, ...config.ngChannelIds.array].map(String)),
         titles: config.ngTitles.array.filter(v => typeof v === 'string' && v).map(v => v.toUpperCase()),
@@ -404,7 +419,7 @@
         early.rules = domRulesFromConfig(config)
         for (const el of early.doc.querySelectorAll('[' + PREHIDE_ATTR + ']')) {
           const id = el.getAttribute('data-decoration-video-id')
-          if (!next.has(id) && !domMatch(el, id, early.rules)) { el.removeAttribute(PREHIDE_ATTR); stats.released++ }
+          if ((!next.has(id) && !domMatch(el, id, early.rules)) || allowedCard(el, id, early.rules)) { el.removeAttribute(PREHIDE_ATTR); stats.released++ }
         }
         early.hidden = next
       }
@@ -415,7 +430,8 @@
       }).catch(() => {})
       for (const key of ['ngMovies','ngUserIds','ngChannelIds','ngUserNames','ngTags','ngLockedTags','ngTitles',
         'ngLockedTagCountEnabled','ngLockedTagCountThreshold','advancedNgRulesEnabled','advancedNgRulesJson',
-        'ngMovieVisible','ngVerdictCacheEnabled','useGetThumbInfo','ruleMetaJson']) {
+        'ngMovieVisible','ngVerdictCacheEnabled','useGetThumbInfo','ruleMetaJson',
+        'allowUserIds','allowChannelIds','autoAllowSourcesJson','autoAllowDataJson']) {
         config[key]?.on?.('changed', settingsChanged)
       }
       // 161.1: 例外（必ず表示）が変わったら、記憶したNGは信用できないので消す
