@@ -52,7 +52,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
   --nrn-ui-accent:#7fa9ee; --nrn-ui-accent-soft:#273650; --nrn-ui-ng:#ff9aa5; --nrn-ui-ng-soft:#3a2328; --nrn-ui-selfad:#ffb366;
   --nrn-ui-ok:#7dd99a; --nrn-ui-ok-soft:#203a29; --nrn-ui-shadow:0 10px 30px rgba(0,0,0,.5); --nrn-ui-toast:#0f1215; }
 .nrn-ui-icon { display:inline-flex; align-items:center; justify-content:center; flex:none; }
-.nrn-ui-pop { position:fixed; z-index:2147483000; min-width:240px; max-width:min(440px, calc(100vw - 16px)); max-height:calc(100vh - 16px); overflow:auto;
+.nrn-ui-pop { position:fixed; z-index:5999000; min-width:240px; max-width:min(440px, calc(100vw - 16px)); max-height:calc(100vh - 16px); overflow:auto;
   background:var(--nrn-ui-bg); color:var(--nrn-ui-text); border:1px solid var(--nrn-ui-line); border-radius:10px; box-shadow:var(--nrn-ui-shadow);
   padding:6px 0; font-size:14px; line-height:1.5; font-family:inherit; text-align:left; }
 .nrn-ui-pop[hidden] { display:none; }
@@ -71,7 +71,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
 .nrn-ui-switch:checked { background:var(--nrn-ui-accent); }
 .nrn-ui-switch:checked::after { left:18px; }
 .nrn-ui-link { border:0; background:transparent; color:var(--nrn-ui-accent); font:inherit; font-size:12px; cursor:pointer; padding:2px 4px; white-space:nowrap; }
-.nrn-ui-backdrop { position:fixed; inset:0; z-index:2147483000; background:rgba(0,0,0,.28); display:flex; align-items:center; justify-content:center; }
+.nrn-ui-backdrop { position:fixed; inset:0; z-index:5999000; background:rgba(0,0,0,.28); display:flex; align-items:center; justify-content:center; }
 .nrn-ui-sheet { width:min(460px, calc(100vw - 24px)); max-height:calc(100vh - 24px); overflow:auto; background:var(--nrn-ui-bg); color:var(--nrn-ui-text);
   border-radius:12px; box-shadow:var(--nrn-ui-shadow); font-size:14px; line-height:1.5; font-family:inherit; }
 .nrn-ui-sheet h2 { margin:0; padding:14px 16px 2px; font-size:16px; }
@@ -82,7 +82,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
   font:inherit; font-size:13px; cursor:pointer; white-space:nowrap; }
 .nrn-ui-btn.primary { border-color:var(--nrn-ui-accent); background:var(--nrn-ui-accent); color:#fff; font-weight:700; }
 .nrn-ui-btn:disabled { opacity:.5; cursor:default; }
-.nrn-ui-toasts { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); z-index:2147483001; display:flex; flex-direction:column; align-items:center; gap:8px; pointer-events:none; }
+.nrn-ui-toasts { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); z-index:5999001; display:flex; flex-direction:column; align-items:center; gap:8px; pointer-events:none; }
 .nrn-ui-toast { pointer-events:auto; display:flex; align-items:center; gap:10px; min-height:44px; padding:4px 8px 4px 16px; border-radius:10px;
   background:var(--nrn-ui-toast); color:#fff; font-size:14px; box-shadow:0 8px 24px rgba(0,0,0,.3); font-family:inherit; animation:nrn-ui-in .2s; }
 .nrn-ui-toast button { border:0; background:transparent; color:#8ec5ff; font:inherit; font-size:14px; font-weight:700; padding:6px 8px; cursor:pointer; display:inline-flex; align-items:center; gap:4px; }
