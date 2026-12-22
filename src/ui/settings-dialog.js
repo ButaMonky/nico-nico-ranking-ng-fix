@@ -149,6 +149,7 @@
       // The rule editor owns this checkbox; edits remain drafts until Apply.
       initCheckbox(config, doc, 'autoFillEnabled')
       initCheckbox(config, doc, 'autoFillPrefetch')
+      initCheckbox(config, doc, 'autoFillBulkSkip')
       initNumberInput(config, doc, 'autoFillTargetCount', 1)
       initNumberInput(config, doc, 'autoFillMaxExtraPages', 0)
       initSelect(config, doc, 'autoFillInfoMode')
@@ -935,6 +936,7 @@
         <div class=sectionBody>
           <div class=row><label><input type=checkbox id=autoFillEnabled>自動で補充する（NGで減った分を次のページから補う）</label></div>
           <div class=row><label><input type=checkbox id=autoFillPrefetch>次のページの分も先に読み込んでおく</label></div>
+          <div class=row><label><input type=checkbox id=autoFillBulkSkip>NGが多い検索を速くする（まとめて先に読み、まとめて除外）</label></div>
           <div class=grid2>
             <div class=row><label>通常の動画がこの数になるまで補充 <input type=number id=autoFillTargetCount min=1> 件</label></div>
             <div class=row><label>先読みの上限 <input type=number id=autoFillMaxExtraPages min=0> 単位</label><small>0=無制限</small></div>
@@ -1123,6 +1125,7 @@
 
   var help = {
     autoFillEnabled: 'NGで減った分を、次のページから自動で補います。OFFでは現在のページだけをNG判定します。',
+    autoFillBulkSkip: '補充で足りない分を見積もり、本家と同じ検索APIで1回96件ずつ（使えない検索では検索ページを最大4つ同時に）読み、NGタグとNG投稿者の動画は100件ずつの問い合わせで先に除外します。タグは検索用の索引（1日1回ほど更新）を使うため、タグを直した直後の動画は隠れることがあります。「NG動画を表示」で確かめられます。',
     autoFillPrefetch: '今のページの補充が終わったら、次の1ページ分の検索結果と動画詳細を先に読み込みます。次のページがすぐ揃います。通信はその分増えます。自動で補充がONで、ページ移動の高速化が使える画面だけで働きます。',
     autoFillTargetCount: '自動継ぎ足しで補充する目標です。NGではない動画がこの数になるまで次のページから追加します。表示する数を決める設定ではありません：ページ本来の動画は数に関係なく全部表示し、「NG動画を表示」のときもNG動画は数えません。ランキングでは使いません。',
     autoFillMaxExtraPages: '1回の検索で追加取得してよい上限です。少なくすると通信量を抑えられます。0は制限なしなので、NGが多い検索では取得が長く続くことがあります。',

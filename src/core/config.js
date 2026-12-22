@@ -146,6 +146,7 @@
       this.advancedNgRulesJson = store('advancedNgRulesJson', '[]');
       this.autoFillEnabled = store('autoFillEnabled', false);
       this.autoFillPrefetch = store('autoFillPrefetch', true);
+      this.autoFillBulkSkip = store('autoFillBulkSkip', true);
       this.autoFillTargetCount = store('autoFillTargetCount', 36);
       this.autoFillMaxExtraPages = store('autoFillMaxExtraPages', 5);
       // v9: 自動継ぎ足しの取得/判定方式
@@ -251,6 +252,7 @@
         this.advancedNgRulesJson.sync(),
         this.autoFillEnabled.sync(),
         this.autoFillPrefetch.sync(),
+        this.autoFillBulkSkip.sync(),
         this.autoFillTargetCount.sync(),
         this.autoFillMaxExtraPages.sync(),
         this.autoFillInfoMode.sync(),

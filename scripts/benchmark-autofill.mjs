@@ -81,7 +81,7 @@ try{
     if(holdFirst){holdFirst=false;window.__nrnHeldPage={page:n,respond};}else timer=setTimeout(respond,2);
     if(options.signal?.aborted)abort();else options.signal?.addEventListener('abort',abort,{once:true});
    });
-  },{holdFirst:stopMode!=='none',settings:{...data.settings,followerWarnEnabled:false},pages:{...Object.fromEntries(Array.from({length:data.lastPage},(_,i)=>[i+1,data.html(i+1)])),end:data.html(data.lastPage+1)},details:Object.fromEntries(data.items.map(x=>[x.id,data.xml(x.id)]))});
+  },{holdFirst:stopMode!=='none',settings:{...data.settings,followerWarnEnabled:false,autoFillBulkSkip:false},pages:{...Object.fromEntries(Array.from({length:data.lastPage},(_,i)=>[i+1,data.html(i+1)])),end:data.html(data.lastPage+1)},details:Object.fromEntries(data.items.map(x=>[x.id,data.xml(x.id)]))});
   const pair=[];
   for(const cache of ['cold','warm']){
    let cdp=null;if(profileOut&&cache==='cold'){cdp=await context.newCDPSession(page);await cdp.send('Profiler.enable');await cdp.send('Profiler.setSamplingInterval',{interval:100});await cdp.send('Profiler.start');}

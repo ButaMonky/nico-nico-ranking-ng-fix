@@ -100,6 +100,8 @@
 
             var result
             try {
+              if (typeof primePages === 'function') await primePages(pageNumber, signal)
+              if (page._disposed || signal?.aborted) return
               issuedThisCall++
               var pageOptions = {
                 scope: 'RUN', signal:signal,
@@ -129,6 +131,10 @@
             }
 
             if (!result || !Array.isArray(result.items)) throw new Error('取得ページの動画一覧が不正です')
+            if (typeof loadBulkTags === 'function') {
+              await loadBulkTags(result.items)
+              if (page._disposed || signal?.aborted) return
+            }
             nextPageToFetch = pageNumber + 1
             fetchedExtraPages++
             fetchedPageNumbers.add(pageNumber)
@@ -190,6 +196,11 @@
             var filtered = filterFreshItems(items)
             var cheap = candidateFilter.partition(filtered.freshItems)
             totalCheapPrefilteredNg += cheap.rejected
+            if (typeof bulkNgReason === 'function') {
+              var bulkResult = candidateFilter.partition(cheap.passed, bulkNgReason)
+              totalCheapPrefilteredNg += bulkResult.rejected
+              cheap.passed = bulkResult.passed
+            }
             logCandidateTable('ページ ' + pageNumber + ' 候補', cheap.passed)
             cheap.passed.forEach(function(item) { candidatePool.push(item) })
 
