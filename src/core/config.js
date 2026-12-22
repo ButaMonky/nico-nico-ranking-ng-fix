@@ -186,8 +186,8 @@
       this.sessionDetailCacheMaxEntries = store('sessionDetailCacheMaxEntries', 1500);
       // BRUSH-060: 一度NGと確定した動画を理由つきで記憶し、次回から詳細取得前に仮非表示にする。
       this.ngVerdictCacheEnabled = store('ngVerdictCacheEnabled', true);
-      // 161.21: ZenzaWatchへNGリストを渡す（ng/zenza-share.js）
-      this.zenzaShareEnabled = store('zenzaShareEnabled', false);
+      // 161.21: ZenzaWatchへNGリストを渡す（ng/zenza-share.js）。161.22から初期値ON
+      this.zenzaShareEnabled = store('zenzaShareEnabled', true);
       // BRUSH-064: ニコニコの仕様変更の可能性を右下に知らせる。
       this.siteHealthNoticeEnabled = store('siteHealthNoticeEnabled', true);
       // BRUSH-074: one-condition NG rules the user paused ([{store, value, text}]).

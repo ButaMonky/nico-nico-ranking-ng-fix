@@ -48,7 +48,11 @@ test('share: same content is not rewritten, startup refreshes updatedAt, OFF rem
   assert.equal(h.shared(), null);
 });
 
-test('share: default is OFF and writes nothing', async () => {
+test('share: never-toggled setting is ON; an explicit OFF writes nothing', async () => {
+  const fresh = settings(); delete fresh.zenzaShareEnabled;
+  const on = load(fresh);
+  on.attach(); await on.Z.flush();
+  assert.ok(on.shared());
   const h = load(settings({zenzaShareEnabled:false}));
   h.attach(); await h.Z.flush();
   assert.equal(h.shared(), null);
