@@ -137,6 +137,8 @@
       this.followerWarnThreshold = store('followerWarnThreshold', 10);
       // 「今後は表示しない」にした投稿者。フォロワーが多くても警告しない（NGの設定は変えない）。
       this.followerWarnIgnoreIds = arrayStore('followerWarnIgnoreIds');
+      // 投稿者一覧で、IDでNGした投稿者も出すか
+      this.ownerListShowListed = store('ownerListShowListed', false);
       this.ngLockedTagCountEnabled = store('ngLockedTagCountEnabled', false);
       this.ngLockedTagCountThreshold = store('ngLockedTagCountThreshold', 5);
       // v11: 複合NGルール。ルール間OR / ルール内AND。
@@ -241,6 +243,7 @@
         this.followerWarnEnabled.sync(),
         this.followerWarnThreshold.sync(),
         this.followerWarnIgnoreIds.sync(),
+        this.ownerListShowListed.sync(),
         this.ngLockedTagCountEnabled.sync(),
         this.ngLockedTagCountThreshold.sync(),
         this.advancedNgRulesEnabled.sync(),
