@@ -30,7 +30,7 @@ try {
     const owner=document.createElement('a');owner.href='https://www.nicovideo.jp/user/55';owner.dataset.groupIgnore='true';owner.dataset.anchorArea='main';
     owner.innerHTML='<img alt="(投稿者非公開)"><p>(投稿者非公開)</p>';watch.parentElement.append(owner);
    }
-   window.detailCalls=0;window.ownerCalls=0;
+   window.detailCalls=0;window.ownerCalls=0;window.userCalls=0;
    window.GM_getValue=(k,d)=>({legacyInfoPaneEnabled:true,autoFillEnabled:false,autoFillAdMode:'none',openNewWindow:false,sessionDetailCacheEnabled:true,
     ngTags:nameOnly?'[]':'["unmatched"]',ngUserNames:nameOnly?'[]':'["restored"]'}[k]??d);
    window.GM_setValue=()=>{};
@@ -40,7 +40,10 @@ try {
     return {abort(){clearTimeout(timer);o.onabort?.();}};
    };
    window.fetch=async(url,{credentials})=>{
-    if(credentials!=='omit')throw Error('unexpected credentials');ownerCalls++;
+    if(credentials!=='omit')throw Error('unexpected credentials');
+    // 161.5: 投稿者が無い動画はアカウントの有無も確かめる（nicoad の回数には数えない）。
+    if(url.startsWith('https://nvapi.nicovideo.jp/v1/users/')){window.userCalls++;return {ok:true,status:200,url,text:async()=>JSON.stringify({meta:{status:200}})};}
+    ownerCalls++;
     const result={ok:true,status:200,url,text:async()=>JSON.stringify({data:{id:'sm12345678',ownerId:55,ownerName:'restored synthetic account',decoration:'none'}})};
     return hold?new Promise(resolve=>{window.deliverOwner=()=>resolve(result);}):result;
    };
@@ -145,6 +148,8 @@ try {
  assert.deepEqual(await page.evaluate(()=>[detailCalls,ownerCalls]),[1,1],'missing owner detail triggers exactly one display recovery lookup');
  assert.equal(await page.evaluate(()=>testModel.movies.get('sm12345678').ownerResolution.source),'nicoad');
  assert.equal(await page.evaluate(()=>testModel.movies.get('sm12345678')._nrnOwnerNameSource),'nicoad');
+ await page.waitForFunction(()=>userCalls===1);
+ assert.equal(await page.evaluate(()=>testModel.movies.get('sm12345678').ng),false,'an existing account is not hidden as deleted');
  await page.locator('.nrn-compact-owner .nrn-owner-name').filter({hasText:'restored synthetic account'}).waitFor();
  // An injected card owns its compact owner row; recovery must update that row too.
  await page.evaluate(()=>{

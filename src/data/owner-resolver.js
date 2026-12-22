@@ -49,7 +49,8 @@
       }
       const nameSupplement = input?.nameSupplement
       if (owner?.name === null && nameSupplement && same(owner,nameSupplement)) {
-        owner = {...owner,name:nameSupplement.name}
+        owner = {...owner,name:nameSupplement.name,
+          ...(!owner.iconUrl && nameSupplement.iconUrl ? {iconUrl:nameSupplement.iconUrl} : {})}
         name = 'nicoad'
         origins.name = 'nameSupplement'
       }
