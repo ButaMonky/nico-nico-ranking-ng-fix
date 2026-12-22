@@ -5,7 +5,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.9
+// @version      161.12
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -209,7 +209,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.9'
+  var NRN_VERSION = '161.12'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -748,6 +748,7 @@
       this.advancedNgRulesEnabled = store('advancedNgRulesEnabled', false);
       this.advancedNgRulesJson = store('advancedNgRulesJson', '[]');
       this.autoFillEnabled = store('autoFillEnabled', false);
+      this.autoFillPrefetch = store('autoFillPrefetch', true);
       this.autoFillTargetCount = store('autoFillTargetCount', 36);
       this.autoFillMaxExtraPages = store('autoFillMaxExtraPages', 5);
       // v9: 自動継ぎ足しの取得/判定方式
@@ -852,6 +853,7 @@
         this.advancedNgRulesEnabled.sync(),
         this.advancedNgRulesJson.sync(),
         this.autoFillEnabled.sync(),
+        this.autoFillPrefetch.sync(),
         this.autoFillTargetCount.sync(),
         this.autoFillMaxExtraPages.sync(),
         this.autoFillInfoMode.sync(),
@@ -5191,6 +5193,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       initNumberInput(config, doc, 'ngLockedTagCountThreshold', 1, 11)
       // The rule editor owns this checkbox; edits remain drafts until Apply.
       initCheckbox(config, doc, 'autoFillEnabled')
+      initCheckbox(config, doc, 'autoFillPrefetch')
       initNumberInput(config, doc, 'autoFillTargetCount', 1)
       initNumberInput(config, doc, 'autoFillMaxExtraPages', 0)
       initSelect(config, doc, 'autoFillInfoMode')
@@ -5970,6 +5973,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         <summary>補充のしかた</summary>
         <div class=sectionBody>
           <div class=row><label><input type=checkbox id=autoFillEnabled>自動で補充する（NGで減った分を次のページから補う）</label></div>
+          <div class=row><label><input type=checkbox id=autoFillPrefetch>次のページの分も先に読み込んでおく</label></div>
           <div class=grid2>
             <div class=row><label>通常の動画がこの数になるまで補充 <input type=number id=autoFillTargetCount min=1> 件</label></div>
             <div class=row><label>先読みの上限 <input type=number id=autoFillMaxExtraPages min=0> 単位</label><small>0=無制限</small></div>
@@ -6158,6 +6162,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
 
   var help = {
     autoFillEnabled: 'NGで減った分を、次のページから自動で補います。OFFでは現在のページだけをNG判定します。',
+    autoFillPrefetch: '今のページの補充が終わったら、次の1ページ分の検索結果と動画詳細を先に読み込みます。次のページがすぐ揃います。通信はその分増えます。自動で補充がONで、ページ移動の高速化が使える画面だけで働きます。',
     autoFillTargetCount: '自動継ぎ足しで補充する目標です。NGではない動画がこの数になるまで次のページから追加します。表示する数を決める設定ではありません：ページ本来の動画は数に関係なく全部表示し、「NG動画を表示」のときもNG動画は数えません。ランキングでは使いません。',
     autoFillMaxExtraPages: '1回の検索で追加取得してよい上限です。少なくすると通信量を抑えられます。0は制限なしなので、NGが多い検索では取得が長く続くことがあります。',
     autoFillInfoMode: '従来方式はニコニコのページ順を使います。API方式はまとめて候補を取得しますが、検索条件や並び順を再現できない場合は従来方式に戻ります。「同じ投稿者の動画数」を使う場合も従来方式です。変更は次の検索移動または再読み込みから反映します。',
@@ -16236,6 +16241,8 @@ var CardActions = (function () {
     }
     // Short-lived successful metadata only; NG decisions always use current settings.
     var recentDetails = new Map()
+    // 161.12: 次のページ用に先読みした詳細。読んでいる間に消えないよう長めに持つ。
+    var prefetchedDetails = new Map(), prefetchedTtl = 10 * 60 * 1000
     var createThumbInfoRequester = function(movies, movieViewModes, diagnostics) {
       var disposed = false, scheduled = false
       var watched = new Set()
@@ -16280,6 +16287,10 @@ var CardActions = (function () {
           }
           var cached = recentDetails.get(id)
           if (cached && (cached.at > Date.now() || Date.now() - cached.at > 120000)) { recentDetails.delete(id); cached = null }
+          if (!cached) {
+            cached = prefetchedDetails.get(id)
+            if (cached && (cached.at > Date.now() || Date.now() - cached.at > prefetchedTtl)) { prefetchedDetails.delete(id); cached = null }
+          }
           if (cached && !movies.get(id).thumbInfoDone) {
             // This cache holds the raw successful response, not merged owners.
             const at = cached.info.fetchedAt
@@ -16297,8 +16308,27 @@ var CardActions = (function () {
         thumbInfo.request(pendingIds, prefer)
         request.ownerNames?.request(allIds.map(id => movies.get(id)))
       }
+      var prefetcher = null
+      // Raw answers only: no Movie, card or NG decision is made for these.
+      request.prefetchDetails = function(ids) {
+        if (disposed || !movies.config.useGetThumbInfo.value) return
+        var wanted = ids.filter(function(id) {
+          return !movies.get(id)?.thumbInfoDone && !prefetchedDetails.has(id)
+        })
+        if (!wanted.length) return
+        if (!prefetcher) prefetcher = new ThumbInfo(gmXmlHttpRequest(),
+            Math.min(3, Number(movies.config.thumbInfoConcurrency.value) || 3))
+          .on('completed', function(info) {
+            var now = Date.now()
+            prefetchedDetails.set(info.id, {info:{...info,fetchedAt:now}, at:now})
+            while (prefetchedDetails.size > 512) prefetchedDetails.delete(prefetchedDetails.keys().next().value)
+          })
+          .on('errorOccurred', function() {})
+        prefetcher.request(wanted)
+      }
       request.dispose = function() {
         disposed = true
+        prefetcher?.dispose()
         thumbInfo.dispose()
         request.accountStatus?.dispose()
         request.ownerNames?.dispose()
@@ -17610,6 +17640,8 @@ var CardActions = (function () {
         console.log(LOG, '状態変更:', nextPhase, phaseDetail)
         updateStatus()
         if (phaseChanged && ['completed','stopped','error'].includes(nextPhase)) Diagnostics.publish('terminal')
+        // 161.12: このページが落ち着いてから、次のページの分を読みに行く。
+        if (phaseChanged && ['completed','stopped'].includes(nextPhase) && typeof schedulePrefetch === 'function') schedulePrefetch()
       }
 
       var phaseText = function() {
@@ -18983,7 +19015,62 @@ var CardActions = (function () {
         return inserted
       }
 
+      // 161.12: 取得した検索ページは同じ文書の間（SPA移動中）5分だけ使い回す。
+      var pageCache = (typeof window !== 'undefined' && (window.__nrnPageCache || (window.__nrnPageCache = new Map()))) || new Map()
+      var fetchPageCached = async function(pageNumber, options) {
+        var key = PagerJourney.searchKey(sourceHref) + '#' + pageNumber
+        var copy = function(result) { return {...result, items:result.items.map(function(item) { return {...item} })} }
+        var hit = pageCache.get(key)
+        if (hit && Date.now() - hit.at <= 5 * 60 * 1000) return copy(hit.result)
+        var result = await page.fetchPageItems(pageNumber, options)
+        if (!result?.items?.length) return result
+        pageCache.delete(key); pageCache.set(key, {at:Date.now(), result:result})
+        while (pageCache.size > 12) pageCache.delete(pageCache.keys().next().value)
+        return copy(result)
+      }
+
+      // 次の1ページ分（そのページと、補充で借りる先）を先に読み込んでおく。
+      var prefetchStarted = false
+      var prefetchNextPage = async function(completed) {
+        if (prefetchStarted || page._disposed || useSnapshot || !autoFillActive()) return
+        if (!model.config.autoFillPrefetch?.value || !model.config.spaNavigationFix.value) return
+        prefetchStarted = true
+        var next = currentPageNumber() + 1
+        if (model.config.autoFillPagerMode.value === 'compactSkip') while (completed.has(next)) next++
+        // What this page shows will be omitted there, so it does not count.
+        var shown = new Set([...shownBefore.ids, ...uniqueVisibleRoots(connectedOriginalRoots().concat(connectedInjectedRoots())).map(function(r) { return r.movieId })])
+        var eligible = originalMovieIds.size || 1
+        var rate = Math.max(0.25, Math.min(1, visibleOriginalCount() / eligible || 1))
+        var wanted = Math.ceil(targetCount() / rate)
+        var ids = []
+        var limit = Number(model.config.autoFillMaxExtraPages.value) || 0
+        var pages = limit > 0 ? Math.min(3, limit + 1) : 3
+        try {
+          for (var n = next; n < next + pages && ids.length < wanted; n++) {
+            if (knownLastPage != null && n > knownLastPage) break
+            var result = await fetchPageCached(n, {scope:'PREFETCH', signal:runLifetime.signal, requestId:'PREFETCH-p' + n})
+            if (page._disposed) return
+            if (!result?.items?.length) break
+            result.items.forEach(function(item) {
+              if (!shown.has(item.id) && !CandidateFilter.reason(item, model.config)) { shown.add(item.id); ids.push(item.id) }
+            })
+            model.requestThumbInfo.prefetchDetails?.(ids.slice(0, 96))
+            if (result.hasNextPage === false) break
+          }
+        } catch (e) {
+          // Only a head start: the next page fetches normally if this fails.
+          console.warn(LOG, '先読みに失敗:', e)
+        }
+      }
+
       const spaPagerLinks = new Set()
+      var completedPages = new Set()
+      var prefetchTimer = null
+      var schedulePrefetch = function() {
+        if (prefetchTimer !== null || page._disposed) return
+        prefetchTimer = setTimeout(function() { updatePagerUi('before prefetch'); prefetchNextPage(completedPages) }, 500)
+        listeners.push(function() { clearTimeout(prefetchTimer) })
+      }
       page._refreshPagerAnnotations = function() {
         if (initialized && model.config.spaNavigationFix.value) updatePagerUi('native pager updated')
       }
@@ -18999,6 +19086,7 @@ var CardActions = (function () {
             return movie && movie.metadataSettled && movie.error?.type === 'NO_ERROR' && (movie.ng || displayed.has(id))
           })
           if (useSnapshot) journey.restore()
+          completedPages = new Set(completed)
           var scanned = new Set(completed)
           var nativeLinks = Array.from(page.doc.querySelectorAll('a[href]')).filter(a => !a.closest('.nrn-journey-pager')).filter(isNumericPagerAnchor)
             .filter(function(a) { return pageNumberFromHref(a.href) != null })
@@ -19318,10 +19406,12 @@ var CardActions = (function () {
             var result
             try {
               issuedThisCall++
-              result = await page.fetchPageItems(pageNumber, {
+              var pageOptions = {
                 scope: 'RUN', signal:signal,
                 requestId: 'RUN-autofill-p' + pageNumber
-              })
+              }
+              result = typeof fetchPageCached === 'function'
+                ? await fetchPageCached(pageNumber, pageOptions) : await page.fetchPageItems(pageNumber, pageOptions)
               if (page._disposed || signal?.aborted) return
             } catch (e) {
               if (page._disposed || signal?.aborted) return

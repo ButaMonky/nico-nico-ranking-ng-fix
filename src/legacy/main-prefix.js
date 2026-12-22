@@ -77,6 +77,8 @@
     }
     // Short-lived successful metadata only; NG decisions always use current settings.
     var recentDetails = new Map()
+    // 161.12: 次のページ用に先読みした詳細。読んでいる間に消えないよう長めに持つ。
+    var prefetchedDetails = new Map(), prefetchedTtl = 10 * 60 * 1000
     var createThumbInfoRequester = function(movies, movieViewModes, diagnostics) {
       var disposed = false, scheduled = false
       var watched = new Set()
@@ -121,6 +123,10 @@
           }
           var cached = recentDetails.get(id)
           if (cached && (cached.at > Date.now() || Date.now() - cached.at > 120000)) { recentDetails.delete(id); cached = null }
+          if (!cached) {
+            cached = prefetchedDetails.get(id)
+            if (cached && (cached.at > Date.now() || Date.now() - cached.at > prefetchedTtl)) { prefetchedDetails.delete(id); cached = null }
+          }
           if (cached && !movies.get(id).thumbInfoDone) {
             // This cache holds the raw successful response, not merged owners.
             const at = cached.info.fetchedAt
@@ -138,8 +144,27 @@
         thumbInfo.request(pendingIds, prefer)
         request.ownerNames?.request(allIds.map(id => movies.get(id)))
       }
+      var prefetcher = null
+      // Raw answers only: no Movie, card or NG decision is made for these.
+      request.prefetchDetails = function(ids) {
+        if (disposed || !movies.config.useGetThumbInfo.value) return
+        var wanted = ids.filter(function(id) {
+          return !movies.get(id)?.thumbInfoDone && !prefetchedDetails.has(id)
+        })
+        if (!wanted.length) return
+        if (!prefetcher) prefetcher = new ThumbInfo(gmXmlHttpRequest(),
+            Math.min(3, Number(movies.config.thumbInfoConcurrency.value) || 3))
+          .on('completed', function(info) {
+            var now = Date.now()
+            prefetchedDetails.set(info.id, {info:{...info,fetchedAt:now}, at:now})
+            while (prefetchedDetails.size > 512) prefetchedDetails.delete(prefetchedDetails.keys().next().value)
+          })
+          .on('errorOccurred', function() {})
+        prefetcher.request(wanted)
+      }
       request.dispose = function() {
         disposed = true
+        prefetcher?.dispose()
         thumbInfo.dispose()
         request.accountStatus?.dispose()
         request.ownerNames?.dispose()

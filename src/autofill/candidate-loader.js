@@ -101,10 +101,12 @@
             var result
             try {
               issuedThisCall++
-              result = await page.fetchPageItems(pageNumber, {
+              var pageOptions = {
                 scope: 'RUN', signal:signal,
                 requestId: 'RUN-autofill-p' + pageNumber
-              })
+              }
+              result = typeof fetchPageCached === 'function'
+                ? await fetchPageCached(pageNumber, pageOptions) : await page.fetchPageItems(pageNumber, pageOptions)
               if (page._disposed || signal?.aborted) return
             } catch (e) {
               if (page._disposed || signal?.aborted) return
