@@ -1,4 +1,4 @@
-// 161.5: cards borrowed from the next page must not come back when it is opened.
+// 161.7: cards borrowed from the next page must not come back when it is opened.
 import fs from 'node:fs';
 import path from 'node:path';
 import {createRequire} from 'node:module';

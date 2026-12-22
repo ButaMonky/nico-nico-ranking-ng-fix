@@ -168,7 +168,7 @@
     return {create,layout,ranges,history,searchKey,settingsKey}
   })()
 
-  // 161.5: 前のページで（補充を含めて）表示した動画を覚え、後のページでは省く。
+  // 161.7: 前のページで（補充を含めて）表示した動画を覚え、後のページでは省く。
   // このタブの sessionStorage に、検索ごとの「ページ番号 → 動画ID」を30分だけ置く。
   // NG設定では記録を分けない（NGを1件足すたびに忘れて、重複が戻るため）。
   var ShownBefore = (function() {

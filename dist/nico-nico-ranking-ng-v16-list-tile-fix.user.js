@@ -5,7 +5,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.5
+// @version      161.7
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -209,7 +209,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.5'
+  var NRN_VERSION = '161.7'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -15906,7 +15906,7 @@ var CardActions = (function () {
     return {create,layout,ranges,history,searchKey,settingsKey}
   })()
 
-  // 161.5: 前のページで（補充を含めて）表示した動画を覚え、後のページでは省く。
+  // 161.7: 前のページで（補充を含めて）表示した動画を覚え、後のページでは省く。
   // このタブの sessionStorage に、検索ごとの「ページ番号 → 動画ID」を30分だけ置く。
   // NG設定では記録を分けない（NGを1件足すたびに忘れて、重複が戻るため）。
   var ShownBefore = (function() {
@@ -16759,7 +16759,7 @@ var CardActions = (function () {
 
       // Physical slots and unique video IDs are deliberately separate. Native
       // ads may show the same video as an ordinary card and still occupy a slot.
-      // 161.5: cards already shown on an earlier page of this search.
+      // 161.7: cards already shown on an earlier page of this search.
       var carriedIds = function() { return autoFillActive() ? shownBefore.ids : new Set() }
       var isAdRoot = function(r) { return r.elem.dataset.anchorDetail === 'nicoad' }
       var isShownBefore = function(r) {

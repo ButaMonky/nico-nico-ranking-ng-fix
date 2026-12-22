@@ -801,7 +801,7 @@
 
       // Physical slots and unique video IDs are deliberately separate. Native
       // ads may show the same video as an ordinary card and still occupy a slot.
-      // 161.5: cards already shown on an earlier page of this search.
+      // 161.7: cards already shown on an earlier page of this search.
       var carriedIds = function() { return autoFillActive() ? shownBefore.ids : new Set() }
       var isAdRoot = function(r) { return r.elem.dataset.anchorDetail === 'nicoad' }
       var isShownBefore = function(r) {
