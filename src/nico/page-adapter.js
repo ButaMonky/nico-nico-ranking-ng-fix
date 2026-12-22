@@ -1231,6 +1231,7 @@
         this.doc.getElementById('nrn-config-bar')?.remove()
         this.doc.getElementById('nrn-header-ng-toggle')?.remove()
         this._headerMenu?.dispose(); this._headerMenu = null
+        this._followerWatch?.dispose(); this._followerWatch = null
         this._cardNgKeys?.(); this._cardNgKeys = null
         this.doc.getElementById('nrn-status-badge')?.remove()
       },

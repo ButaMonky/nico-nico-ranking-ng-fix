@@ -16,6 +16,8 @@
 #nrn-header-ng-menu .nrn-ui-icon { color:var(--nrn-ui-sub); }
 #nrn-header-ng-menu[data-shown="true"] .nrn-ui-icon:first-child { color:var(--nrn-ui-ng); }
 #nrn-header-ng-menu[data-off="true"] { color:var(--nrn-ui-sub); }
+.nrn-hm-warnmark { color:var(--nrn-ui-selfad); font-weight:700; }
+.nrn-hm-warn { color:var(--nrn-ui-selfad); font-weight:700; }
 .nrn-hm-head { padding:8px 14px 10px; border-bottom:1px solid var(--nrn-ui-line); margin-bottom:4px; }
 .nrn-hm-head small { display:block; font-size:12px; color:var(--nrn-ui-sub); }
 .nrn-hm-head b { font-size:15px; }
@@ -34,7 +36,7 @@
       const label = h('span', {text:'NG'})
       const elem = h('button', {type:'button', id:'nrn-header-ng-menu', 'aria-haspopup':'menu', 'aria-expanded':'false', title:'このページのNG'},
         UiKit.icon(doc, 'eyeoff', 16), label, UiKit.icon(doc, 'down', 14))
-      let counts = {total:0, onPage:0, excluded:0}, pop = null
+      let counts = {total:0, onPage:0, excluded:0}, pop = null, warning = 0, toasted = false
       const onPageMovies = () => {
         const out = []
         for (const r of page.movieRoots || []) {
@@ -48,6 +50,7 @@
         elem.dataset.off = String(off)
         elem.dataset.shown = String(Boolean(config.ngMovieVisible.value))
         label.replaceChildren(off ? 'NGを使っていません' : 'NG ', off ? '' : h('b', {text:String(counts.total)}), off ? '' : '件')
+        if (warning) label.append(h('span', {class:'nrn-hm-warnmark', text:' ⚠' + warning}))
         elem.title = off ? 'この検索ではNGを使わない設定です'
           : 'NG ' + counts.total + '件（このページ ' + counts.onPage + '件' + (counts.excluded ? '・補充で除外 ' + counts.excluded + '件' : '') + '）'
       }
@@ -66,6 +69,11 @@
           box.append(h('div', {class:'nrn-hm-row' + (active ? ' active' : '')}, h('span', {text:r.label}), h('b', {text:String(r.count)}), b))
         }
         if (counts.excluded) box.append(h('div', {class:'nrn-hm-row'}, h('span', {text:'補充のときに読み込む前に除外'}), h('b', {text:String(counts.excluded)}), h('small', {text:'「すべて表示」で表示'})))
+        if (warning) {
+          const item = UiKit.menuItem(doc, 'user', 'フォロワーが' + config.followerWarnThreshold.value + '人を超える' + warning + '人を隠しています', () => { close(); NgOwnerList.open(page, model) })
+          item.classList.add('nrn-hm-warn')
+          box.append(item)
+        }
         if (counts.total && typeof NgOwnerList !== 'undefined') {
           box.append(UiKit.menuItem(doc, 'user', 'NGされた投稿者を見る', () => { close(); NgOwnerList.open(page, model) }, 'フォロワー数つき'))
         }
@@ -123,6 +131,17 @@
           if (changed) refresh()
         },
         refresh,
+        // フォロワーが多い投稿者を隠している人数。調べ終えた時点で一度だけお知らせも出す
+        setWarning(n, waiting) {
+          const changed = n !== warning
+          warning = n
+          if (changed) { render(); refresh() }
+          if (n && !waiting && !toasted) {
+            toasted = true
+            UiKit.toast(doc, 'フォロワーが' + config.followerWarnThreshold.value + '人を超える投稿者' + n + '人の動画を隠しています',
+              [{label:'確認する', run:() => NgOwnerList.open(page, model)}], 10000)
+          }
+        },
         dispose() {
           close(); elem.remove(); offAction(); doc.removeEventListener('keydown', onKey)
           for (const [k, fn] of listeners) config[k].off('changed', fn)

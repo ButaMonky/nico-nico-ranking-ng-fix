@@ -24,7 +24,7 @@ for (const [index, path] of paths.entries()) {
       useGetThumbInfo:true,movieInfoTogglable:true,descriptionTogglable:true,
       visitedMovies:'[]',ngMovies:'[]',ngTitles:'[]',ngTags:'[]',ngLockedTags:'[]',
       ngUserIds:'[]',ngUserNames:'[]',ngChannelIds:'[]',addToNgLockedTags:false,
-      unknownContributorMovieVisible:true,...(index?{ngDeletedAccountMovies:true}:{}),ngLockedTagCountEnabled:false,ngLockedTagCountThreshold:5,
+      unknownContributorMovieVisible:true,...(index?{ngDeletedAccountMovies:true,followerWarnEnabled:true,followerWarnThreshold:10}:{}),ngLockedTagCountEnabled:false,ngLockedTagCountThreshold:5,
       advancedNgRulesEnabled:false,advancedNgRulesJson:'[]',autoFillEnabled:false,autoFillTargetCount:36,
       autoFillMaxExtraPages:5,autoFillInfoMode:'legacy',autoFillAdMode:'visible',selfAdWarningEnabled:false,
       ...(index?{hoverPreviewEnabled:false}:{}),

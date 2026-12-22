@@ -218,6 +218,10 @@
             configBar.headerElem = page._headerMenu.elem
             page.addConfigBar(configBar)
           }
+          // 161.8: フォロワーが多い投稿者を隠していたら、ヘッダーで警告する
+          page._followerWatch?.dispose()
+          page._followerWatch = typeof NgOwnerList !== 'undefined' && page._headerMenu
+            ? NgOwnerList.watch(page, model, (n, waiting) => page._headerMenu?.setWarning(n, waiting)) : null
           // BRUSH-066: keep the NG count beside "NG動画を表示" current.
           var cancel = null
           var lastCount = -1
@@ -234,6 +238,7 @@
             configBar.setNgCount(ids.size, model.config.ngMovieVisible.value, excluded)
             page._headerMenu?.setCount(ids.size, model.config.ngMovieVisible.value, excluded)
             if (ids.size !== lastCount) { lastCount = ids.size; page._onNgCountChanged?.() }
+            page._followerWatch?.update()
           }
           var schedule = function() { if (!cancel && !page._disposed) cancel = nrnRequestFrame(update) }
           model.movieViewModes.on('movieViewModeChanged', schedule)

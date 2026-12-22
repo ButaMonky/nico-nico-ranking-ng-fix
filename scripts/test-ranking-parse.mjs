@@ -22,7 +22,8 @@ try {
       // AutoFill ON with a target below the card count: ranking must ignore both.
       window.GM_getValue = (k, d) => ({ngTags:'["ng-tag"]', autoFillEnabled:true, autoFillTargetCount:1})[k] ?? d;
       window.pageFetches = 0;
-      window.fetch = () => { pageFetches++; return new Promise(() => {}) };
+      // フォロワー数の確認（test-ng-owner-list で確認）は補充の取得に数えない
+      window.fetch = url => { if (!String(url).startsWith('https://nvapi.nicovideo.jp/v1/users/')) pageFetches++; return new Promise(() => {}) };
       window.GM_setValue = () => {};
       window.GM_xmlhttpRequest = o => {
         const id = o.url.split('/').pop(), tag = id.endsWith('2') ? 'ng-tag' : 'ok';
