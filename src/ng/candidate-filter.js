@@ -26,7 +26,14 @@
       for (const text of config?.ngTitles?.set || []) {
         if (typeof text === 'string' && text && title.includes(text)) return 'title'
       }
-      if (!config?.advancedNgRulesEnabled?.value) return null
+      return ruleMatches(item, config).length ? 'advanced' : null
+    }
+    // 161.21: 読み込む前に外した候補はカードにならず NG記憶にも残らないので、必要な側へ知らせる
+    let rejectedListener = null
+    const onRejected = fn => { rejectedListener = fn }
+    // 検索データだけで当たる組み合わせルール（当たらなければ空）
+    function ruleMatches(item, config) {
+      if (!config?.advancedNgRulesEnabled?.value || typeof item?.title !== 'string') return []
       const movie = {id:item.id, title:item.title, thumbInfoDone:false,
         metadata:Object.fromEntries(MetadataReadiness.fields.map(field=>[field,'unknown']))}
       // BRUSH-026: server-response/Snapshot numeric metadata is immutable for
@@ -42,7 +49,7 @@
           movie.metadata[field] = 'known'
         }
       }
-      return AdvancedNgRules.match(movie,true,config.advancedNgRulesJson.value,false).length ? 'advanced' : null
+      return AdvancedNgRules.match(movie,true,config.advancedNgRulesJson.value,false)
     }
     function create(config, capacity = 2048) {
       const limit = Number.isSafeInteger(capacity) && capacity > 0 ? Math.min(capacity,10000) : 2048
@@ -63,6 +70,7 @@
           const match = currentReason(item)
           if (match && (parked.has(item.id) || parked.size < limit)) {
             if (!parked.has(item.id)) parked.set(item.id,item)
+            rejectedListener?.(item)
             rejected++; rejectedTotal++
           } else {
             if (match) capacityFallback++
@@ -86,5 +94,5 @@
         clear:()=>parked.clear(),
         snapshot:()=>({retained:parked.size,rejectedTotal,releasedTotal,capacityFallback,limit})}
     }
-    return {reason,create}
+    return {reason,create,onRejected,ruleMatches}
   })()

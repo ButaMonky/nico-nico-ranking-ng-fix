@@ -30,6 +30,7 @@
         config.detailUiTheme.on('changed', function(v) {
           DetailUiTheme.apply(config, document, 'setting-changed:' + v)
         })
+        ZenzaShare.attach(config, gmGetValue(), gmSetValue(), window)
         NgOwnerList.attach(gmGetValue(), gmSetValue())
         NewTabService.install(config, document)
         // 161.4: 例外の自動登録（選んだものがあるときだけ、1日1回）
@@ -88,9 +89,12 @@
             model.createMovies = function(rows) {
               const known = new Set(model.movies._idToMovie.keys())
               const result = createMovies.apply(this, arguments)
-              if (verdictCache.enabled()) for (const row of rows) {
+              for (const row of rows) {
                 const id = row.movie.id, movie = model.movies.get(id)
-                if (movie && !known.has(id)) { known.add(id); verdictTrackers.push(NgVerdictCache.track(movie, config, document)) }
+                if (!movie || known.has(id)) continue
+                known.add(id)
+                if (verdictCache.enabled()) verdictTrackers.push(NgVerdictCache.track(movie, config, document))
+                verdictTrackers.push(ZenzaShare.track(movie, config))
               }
               return result
             }

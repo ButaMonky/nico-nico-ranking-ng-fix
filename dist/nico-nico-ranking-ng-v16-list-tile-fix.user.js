@@ -6,7 +6,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.20
+// @version      161.21
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -210,7 +210,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.20'
+  var NRN_VERSION = '161.21'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -791,6 +791,8 @@
       this.sessionDetailCacheMaxEntries = store('sessionDetailCacheMaxEntries', 1500);
       // BRUSH-060: 一度NGと確定した動画を理由つきで記憶し、次回から詳細取得前に仮非表示にする。
       this.ngVerdictCacheEnabled = store('ngVerdictCacheEnabled', true);
+      // 161.21: ZenzaWatchへNGリストを渡す（ng/zenza-share.js）
+      this.zenzaShareEnabled = store('zenzaShareEnabled', false);
       // BRUSH-064: ニコニコの仕様変更の可能性を右下に知らせる。
       this.siteHealthNoticeEnabled = store('siteHealthNoticeEnabled', true);
       // BRUSH-074: one-condition NG rules the user paused ([{store, value, text}]).
@@ -878,6 +880,7 @@
         this.sessionDetailCacheTtlMinutes.sync(),
         this.sessionDetailCacheMaxEntries.sync(),
         this.ngVerdictCacheEnabled.sync(),
+        this.zenzaShareEnabled.sync(),
         this.siteHealthNoticeEnabled.sync(),
         this.pausedNgEntriesJson.sync(),
         this.cardInfoMode.sync(),
@@ -2940,6 +2943,19 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       early = null
     }
 
+    // 161.21: 保存のたびに知らせる（ZenzaWatchへの共有が書き直す）
+    const savedListeners = new Set()
+    const onSaved = fn => { savedListeners.add(fn) }
+    const notifySaved = () => { for (const fn of savedListeners) fn() }
+    // 保存済みの記憶のうち、いまの設定で有効な動画ID（新しい順）。read は同期の (key, 既定値)
+    const sharedIds = function(read) {
+      if (read(ENABLED_KEY, true) === false || read('useGetThumbInfo', true) === false) return []
+      const idx = indexFromRaw(read)
+      const rows = []
+      for (const [key, ids] of parse(read(KEY, ''))) if (valid(key, idx)) ids.forEach((id, i) => rows.push([id, ids.length - i]))
+      return rows.sort((a, b) => a[1] - b[1]).map(r => r[0])
+    }
+
     const persist = async function() {
       saveTimer = null
       if (!store) return
@@ -2954,6 +2970,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         removedIds.clear(); droppedGroups.clear()
         enforceCap(buckets); rebuildIndex()
         await store.set(KEY, serialize(buckets))
+        notifySaved()
       } catch (e) {
         console.warn('[NicoNicoRankingNG verdictCache] 保存に失敗', e)
       }
@@ -3066,6 +3083,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       if (early) { early.hidden.clear(); releaseAll(early.doc) }
       if (store) await store.set(KEY, serialize(buckets))
       droppedGroups.clear(); removedIds.clear()
+      notifySaved()
     }
 
     // Number of remembered videos NG'd by one setting entry (primary reason).
@@ -3112,7 +3130,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
 
     return {
       KEY, ENABLED_KEY, PREHIDE_ATTR, CSS, MAX_ENTRIES,
-      installEarly, attach, track, candidateReason, clear, stopEarly, groupSummary, countFor, countForRule, entries, forget, reasonLabel,
+      onSaved, sharedIds, scopedKeys, installEarly, attach, track, candidateReason, clear, stopEarly, groupSummary, countFor, countForRule, entries, forget, reasonLabel,
       reasonOf, valid, indexFromConfig, indexFromRaw, parse, serialize, enforceCap, hash,
       get size() { return byId.size },
       get stats() { return Object.assign({size: byId.size, groups: buckets.size, earlyActive: Boolean(early)}, stats) },
@@ -3147,7 +3165,14 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       for (const text of config?.ngTitles?.set || []) {
         if (typeof text === 'string' && text && title.includes(text)) return 'title'
       }
-      if (!config?.advancedNgRulesEnabled?.value) return null
+      return ruleMatches(item, config).length ? 'advanced' : null
+    }
+    // 161.21: 読み込む前に外した候補はカードにならず NG記憶にも残らないので、必要な側へ知らせる
+    let rejectedListener = null
+    const onRejected = fn => { rejectedListener = fn }
+    // 検索データだけで当たる組み合わせルール（当たらなければ空）
+    function ruleMatches(item, config) {
+      if (!config?.advancedNgRulesEnabled?.value || typeof item?.title !== 'string') return []
       const movie = {id:item.id, title:item.title, thumbInfoDone:false,
         metadata:Object.fromEntries(MetadataReadiness.fields.map(field=>[field,'unknown']))}
       // BRUSH-026: server-response/Snapshot numeric metadata is immutable for
@@ -3163,7 +3188,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
           movie.metadata[field] = 'known'
         }
       }
-      return AdvancedNgRules.match(movie,true,config.advancedNgRulesJson.value,false).length ? 'advanced' : null
+      return AdvancedNgRules.match(movie,true,config.advancedNgRulesJson.value,false)
     }
     function create(config, capacity = 2048) {
       const limit = Number.isSafeInteger(capacity) && capacity > 0 ? Math.min(capacity,10000) : 2048
@@ -3184,6 +3209,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
           const match = currentReason(item)
           if (match && (parked.has(item.id) || parked.size < limit)) {
             if (!parked.has(item.id)) parked.set(item.id,item)
+            rejectedListener?.(item)
             rejected++; rejectedTotal++
           } else {
             if (match) capacityFallback++
@@ -3207,7 +3233,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         clear:()=>parked.clear(),
         snapshot:()=>({retained:parked.size,rejectedTotal,releasedTotal,capacityFallback,limit})}
     }
-    return {reason,create}
+    return {reason,create,onRejected,ruleMatches}
   })()
   // ────────────────────────────────────────────────────────────
   // 【ファイル】src/ng/screen-scope.js
@@ -3814,6 +3840,206 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
 
     return {SOURCES, entries, match, active, mayShow, rawOwnerIds, settings, data, setEnabled, exclude, restore, clearData, sync, due, autoSync, mount}
   })()
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/ng/zenza-share.js
+  // 【役割】ZenzaWatchへNGリストを渡す。www.nicovideo.jp の localStorage（nrnShare.ng.v1）へ全体を書き、
+  //         同じタブには window の nrn-share-ng-updated で知らせる（別タブは storage イベント）。受け取りはしない。
+  // 【定義する名前】ZenzaShare
+  // 【注意】・初期値OFF。OFFならキーを消す。localStorage はページ側のスクリプトからも読める。
+  //         ・一覧はこのタブの手元ではなく保存データから作る（別タブの判定を消さないため）。
+  //         ・「必ず表示」で表示した動画IDは閲覧データなので、設定の書き出しと控えに含めない。
+  var ZenzaShare = (function() {
+    const KEY = 'nrnShare.ng.v1'
+    const EVENT = 'nrn-share-ng-updated'
+    const ENABLED_KEY = 'zenzaShareEnabled'
+    const ALLOWED_KEY = 'zenzaShareAllowedIds'
+    // 補充で読み込む前に外した動画（NG記憶に残らない）。[[id, NG記憶と同じ理由の鍵], ...] 古い順
+    const EXCLUDED_KEY = 'zenzaShareExcluded'
+    const MAX = 20000
+    const BATCH_MS = 5000
+    const VIDEO_ID = /^(sm|so|nm|ss)[0-9]+$/
+    // これらが変わると、覚えた「必ず表示」の動画は古いかもしれないので覚え直す
+    const ALLOW_KEYS = ['allowUserIds','allowChannelIds','allowTags','ruleMetaJson','advancedNgRulesEnabled','advancedNgRulesJson']
+    const NG_KEYS = ['ngMovies','ngUserIds','ngChannelIds','ngUserNames','ngTags','ngLockedTags','ngTitles',
+      'ngLockedTagCountEnabled','ngLockedTagCountThreshold','ngVerdictCacheEnabled','useGetThumbInfo', ENABLED_KEY]
+    const READ = ['ngMovies','ngUserIds','ngChannelIds','allowUserIds','allowChannelIds','ngUserNames','ngTags','ngLockedTags','ngTitles',
+      'ngLockedTagCountEnabled','ngLockedTagCountThreshold','advancedNgRulesEnabled','advancedNgRulesJson','ruleMetaJson',
+      'ngDeletedAccountMovies','useGetThumbInfo', NgVerdictCache.ENABLED_KEY, NgVerdictCache.KEY]
+
+    let io = null                  // {get, set, win}
+    let timer = null, due = 0, touch = false
+    let chain = Promise.resolve()
+    const added = new Set(), removed = new Set()
+    let known = new Set(), reset = false
+    const excluded = new Map(), excludedKnown = new Set(), unskipped = new Set()
+    const trackers = new Set()
+
+    const list = raw => { try { const v = JSON.parse(raw || '[]'); return Array.isArray(v) ? v : [] } catch (e) { return [] } }
+    const valueOf = v => v === Object(v) ? v.value : v
+    // 投稿者・チャンネルIDは数字だけの文字列（ch なし）
+    const digits = v => OwnerId.canonical(typeof v === 'string' ? v.replace(/^ch/, '') : v)
+
+    // read は同期の (key, 既定値)
+    const build = function(read, now) {
+      const scoped = NgVerdictCache.scopedKeys(read('ruleMetaJson', '{}'))
+      const values = key => list(read(key, '[]')).map(valueOf)
+      const owners = (ngKey, allowKey) => {
+        const allow = new Set(values(allowKey).map(digits))
+        return [...new Set(values(ngKey).filter(v => !scoped.has(ngKey + ':' + digits(v))).map(digits))].filter(v => v && !allow.has(v))
+      }
+      const allowed = new Set(list(read(ALLOWED_KEY, '[]')).filter(id => VIDEO_ID.test(id)))
+      // 手動のNG動画IDを先に（新しい順）、残りを記憶したNGの新しい順で埋める
+      const videos = new Set()
+      const manual = values('ngMovies').map(String).reverse().filter(id => !scoped.has('ngMovies:' + id))
+      // NG記憶と読み込み前に外した分は、どちらも新しい順に交互に入れる
+      const idx = NgVerdictCache.indexFromRaw(read)
+      const skipped = list(read(EXCLUDED_KEY, '[]')).filter(r => NgVerdictCache.valid(r[1], idx)).map(r => r[0]).reverse()
+      const cached = NgVerdictCache.sharedIds(read), rest = []
+      for (let i = 0; i < Math.max(cached.length, skipped.length); i++) {
+        if (i < cached.length) rest.push(cached[i])
+        if (i < skipped.length) rest.push(skipped[i])
+      }
+      for (const id of manual.concat(rest)) {
+        if (videos.size >= MAX) break
+        if (VIDEO_ID.test(id) && !allowed.has(id)) videos.add(id)
+      }
+      return {v:1, updatedAt:now, videoIds:[...videos], userIds:owners('ngUserIds', 'allowUserIds'),
+        channelIds:owners('ngChannelIds', 'allowChannelIds'), allowVideoIds:[...allowed]}
+    }
+
+    const announce = function() {
+      try { io.win.dispatchEvent(new io.win.CustomEvent(EVENT)) } catch (e) {}
+    }
+    const saveSeen = async function() {
+      if (!reset && !added.size && !removed.size && !excluded.size && !unskipped.size) return
+      const entries = new Map(reset ? [] : list(await io.get(EXCLUDED_KEY, '[]')))
+      for (const id of unskipped) entries.delete(id)
+      for (const [id, key] of excluded) { entries.delete(id); if (key) entries.set(id, key) }
+      const rows = [...entries].slice(-MAX)
+      excluded.clear(); unskipped.clear(); excludedKnown.clear()
+      for (const [id] of rows) excludedKnown.add(id)
+      await io.set(EXCLUDED_KEY, JSON.stringify(rows))
+      const ids = new Set(reset ? [] : list(await io.get(ALLOWED_KEY, '[]')))
+      for (const id of removed) ids.delete(id)
+      for (const id of added) { ids.delete(id); ids.add(id) }
+      reset = false; added.clear(); removed.clear()
+      const next = [...ids].slice(-MAX)
+      known = new Set(next)
+      await io.set(ALLOWED_KEY, JSON.stringify(next))
+    }
+    const write = async function() {
+      const force = touch
+      touch = false
+      const storage = io.win.localStorage
+      // OFFの間も、覚え直しの指示は保存に反映する（次にONにしたとき古い一覧を渡さない）
+      await saveSeen()
+      // 別のタブでOFFにしたときに書き戻さないよう、ON/OFFも保存データから読む
+      if (await io.get(ENABLED_KEY, false) !== true) {
+        if (storage.getItem(KEY) !== null) { storage.removeItem(KEY); announce() }
+        return
+      }
+      const raw = {}
+      for (const key of [...READ, ALLOWED_KEY, EXCLUDED_KEY]) raw[key] = await io.get(key, undefined)
+      const next = build((key, fallback) => raw[key] === undefined ? fallback : raw[key], Date.now())
+      let old = null
+      try { old = JSON.parse(storage.getItem(KEY)) } catch (e) {}
+      // 起動時は中身が同じでも時刻を更新する（受け取り側は30日より古いものを使わない）
+      if (!force && old && JSON.stringify(Object.assign({}, old, {updatedAt:next.updatedAt})) === JSON.stringify(next)) return
+      storage.setItem(KEY, JSON.stringify(next))
+      announce()
+    }
+    const flush = function() {
+      clearTimeout(timer); timer = null
+      chain = chain.then(write).catch(e => console.warn('[NicoNicoRankingNG zenzaShare]', e))
+      return chain
+    }
+    // 早いほうの予定を残す（判定が続いても書き込みが先延ばしにならない）
+    const schedule = function(delay) {
+      if (!io) return
+      const at = Date.now() + delay
+      if (timer !== null && due <= at) return
+      clearTimeout(timer)
+      due = at
+      timer = setTimeout(flush, delay)
+    }
+
+    // 外した理由を、NG記憶と同じ鍵にする（分からなければ null）
+    const reasonKey = function(item, config) {
+      const owner = item.__nrnSearchItem?.owner || item.owner || {}
+      const channel = owner.type === 'channel' || owner.channelId != null
+      const id = digits(owner.id ?? owner.channelId)
+      if (id && (channel ? config.ngChannelIds : config.ngUserIds)?.set.has(OwnerId.safe(id) ?? id)) return 'u:' + id
+      const title = String(item.title || '').toUpperCase()
+      for (const word of config.ngTitles?.set || []) if (word && title.includes(String(word).toUpperCase())) return 'i:' + String(word).toUpperCase()
+      for (const tag of item.snapshotTags || io.win.__nrnBulk?.tags.get(item.id) || []) {
+        const name = String(tag).toUpperCase()
+        if (config.ngTags?.set.has(name)) return 't:' + name
+      }
+      const rules = CandidateFilter.ruleMatches(item, config)
+      if (!rules.length) return null
+      const keys = NgVerdictCache.indexFromConfig(config).ruleIdToKey
+      return rules.map(r => keys.get(r.id)).find(Boolean) || null
+    }
+    const rejected = function(item, config) {
+      if (!config[ENABLED_KEY]?.value || !VIDEO_ID.test(item?.id) || excluded.has(item.id) || excludedKnown.has(item.id)) return
+      const key = reasonKey(item, config)
+      if (!key) return
+      excluded.set(item.id, key)
+      unskipped.delete(item.id)
+      schedule(BATCH_MS)
+    }
+
+    const attach = function(config, get, set, win) {
+      io = {get: (k, d) => Promise.resolve(get(k, d)), set: (k, v) => Promise.resolve(set(k, v)), win}
+      // 同期の保存なら、直後に始まる動画の判定より先に読み込んでおく
+      const load = raw => { for (const id of list(raw)) known.add(id) }
+      const stored = get(ALLOWED_KEY, '[]')
+      if (stored && typeof stored.then === 'function') stored.then(load, () => {})
+      else load(stored)
+      const loadExcluded = raw => { for (const row of list(raw)) excludedKnown.add(row[0]) }
+      const skipped = get(EXCLUDED_KEY, '[]')
+      if (skipped && typeof skipped.then === 'function') skipped.then(loadExcluded, () => {})
+      else loadExcluded(skipped)
+      CandidateFilter.onRejected(item => rejected(item, config))
+      for (const key of ALLOW_KEYS) config[key]?.on?.('changed', () => { reset = true; added.clear(); removed.clear(); known.clear(); excluded.clear(); unskipped.clear(); excludedKnown.clear(); schedule(0) })
+      for (const key of NG_KEYS) config[key]?.on?.('changed', () => schedule(0))
+      config[ENABLED_KEY]?.on?.('changed', () => { for (const check of trackers) check() })
+      NgVerdictCache.onSaved(() => schedule(BATCH_MS))
+      touch = true
+      schedule(0)
+    }
+
+    // 動画ごと：手動の「必ず表示」で表示している動画を覚える（自動登録はID指定のNGに勝たないので対象外）
+    const track = function(movie, config) {
+      const check = function() {
+        if (!config[ENABLED_KEY]?.value) return
+        // 読み込み前に外した動画が、実際にはNGでなかった
+        if (movie.metadataSettled && !movie.ng && (excludedKnown.has(movie.id) || excluded.has(movie.id))) {
+          excludedKnown.delete(movie.id); excluded.delete(movie.id); unskipped.add(movie.id); schedule(BATCH_MS)
+        }
+        const by = movie.allowedBy
+        if (by && !String(by.key).startsWith('autoAllow:')) {
+          if (known.has(movie.id)) return
+          known.add(movie.id); added.add(movie.id); removed.delete(movie.id)
+        } else {
+          if (!movie.metadataSettled || !known.has(movie.id)) return
+          known.delete(movie.id); removed.add(movie.id); added.delete(movie.id)
+        }
+        schedule(BATCH_MS)
+      }
+      trackers.add(check)
+      movie.on('metadataChanged', check)
+      movie.on('ngReasonsChanged', check)
+      check()
+      return function dispose() {
+        trackers.delete(check)
+        movie.off('metadataChanged', check); movie.off('ngReasonsChanged', check)
+      }
+    }
+
+    return {KEY, EVENT, ENABLED_KEY, ALLOWED_KEY, EXCLUDED_KEY, MAX, BATCH_MS, build, attach, track, rejected, flush}
+  })()
+
   // ────────────────────────────────────────────────────────────
   // 【ファイル】src/legacy/movie-models.js
   // 【役割】動画のモデル。タイトル・タグ・投稿者などを持ち、各NG条件の結果をまとめた ng を計算して変化を通知する。
@@ -5242,6 +5468,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       initNumberInput(config, doc, 'sessionDetailCacheTtlMinutes', 1, 1440)
       initNumberInput(config, doc, 'sessionDetailCacheMaxEntries', 100, 4000)
       initCheckbox(config, doc, 'ngVerdictCacheEnabled')
+      initCheckbox(config, doc, 'zenzaShareEnabled')
       initCheckbox(config, doc, 'siteHealthNoticeEnabled')
       var verdictCount = doc.getElementById('ngVerdictCacheCount')
       var showVerdictCount = function() {
@@ -6065,6 +6292,13 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         </div>
       </details>
       <details class=card open>
+        <summary>ZenzaWatch連携</summary>
+        <div class=sectionBody>
+          <div class=hint data-keywords="ZenzaWatch ゼンザ 連携 共有">NGの動画ID（最大2万件）と、IDでNGにした投稿者・チャンネルのIDを、ニコニコのブラウザ内保存に書き出します。受け取りに対応したZenzaWatchが必要です。ニコニコのページ側のプログラムからも読める場所です。OFFにすると消します。</div>
+          <div class=row><label><input type=checkbox id=zenzaShareEnabled>NGリストをZenzaWatchへ渡す</label></div>
+        </div>
+      </details>
+      <details class=card open>
         <summary>まるごと保存・復元</summary>
         <div class=sectionBody>
           <div class=hint data-keywords="バックアップ 書き出し 読み込み 復元 初期化 JSON">NGルール・例外・ルールごとの設定・画面ごとの設定をまとめて1つのファイルにします。視聴済みの一覧とNG記憶は入りません。</div>
@@ -6193,6 +6427,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
     sessionDetailCacheTtlMinutes: 'キャッシュを何分まで有効とみなすかです。期限切れは自動削除します。',
     sessionDetailCacheMaxEntries: 'キャッシュ件数の上限です。古いものから削除します。',
     siteHealthNoticeEnabled: '画面を開いて約6秒後に、カードの読み取り・ページ内データ・動画情報の取得が想定どおりか点検し、合わない箇所があれば右下に表示します。「診断をコピー」の内容（URL・動画ID・名前は含みません）を開発者に渡すと原因を特定しやすくなります。',
+    zenzaShareEnabled: '隠す動画のIDと、IDでNGにした投稿者・チャンネルを、このブラウザの www.nicovideo.jp の保存領域へ書き出します。「NGになった動画を記憶する」がOFFのときは、手で登録したNG動画IDと投稿者、補充で読み込む前に外した動画だけを渡します。',
     ngVerdictCacheEnabled: 'タグ・投稿者・ロックタグ数・複合NGでNGと確定した動画IDを、NGの理由になった設定ごとに記憶し、次回は詳細取得を待たずに表示前から隠します。AutoFillも記憶済みの候補を通信せずに除外します。その設定を削除・変更すると、その設定の記憶だけをまとめて消します（複合NGはルール1件ごと）。通常の判定でNGでなくなった動画は記憶から消えて表示に戻ります。日時では消しません。手動の「NG動画ID」一覧には追加しません。上限20万件（約2MB）。',
     autoFillAdMode: '追加動画の広告リボン・提供者表示の取得範囲です。広告者照合の警告・複合NGとは独立しています。無駄を抑えるには「表示動画のみ」を選んでください。',
     selfAdWarningEnabled: '広告者一覧を確認し、投稿者本人によるニコニ広告の可能性を警告します。追加通信が発生します。',
@@ -21812,6 +22047,7 @@ var CardActions = (function () {
         config.detailUiTheme.on('changed', function(v) {
           DetailUiTheme.apply(config, document, 'setting-changed:' + v)
         })
+        ZenzaShare.attach(config, gmGetValue(), gmSetValue(), window)
         NgOwnerList.attach(gmGetValue(), gmSetValue())
         NewTabService.install(config, document)
         // 161.4: 例外の自動登録（選んだものがあるときだけ、1日1回）
@@ -21870,9 +22106,12 @@ var CardActions = (function () {
             model.createMovies = function(rows) {
               const known = new Set(model.movies._idToMovie.keys())
               const result = createMovies.apply(this, arguments)
-              if (verdictCache.enabled()) for (const row of rows) {
+              for (const row of rows) {
                 const id = row.movie.id, movie = model.movies.get(id)
-                if (movie && !known.has(id)) { known.add(id); verdictTrackers.push(NgVerdictCache.track(movie, config, document)) }
+                if (!movie || known.has(id)) continue
+                known.add(id)
+                if (verdictCache.enabled()) verdictTrackers.push(NgVerdictCache.track(movie, config, document))
+                verdictTrackers.push(ZenzaShare.track(movie, config))
               }
               return result
             }

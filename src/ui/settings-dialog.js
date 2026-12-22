@@ -190,6 +190,7 @@
       initNumberInput(config, doc, 'sessionDetailCacheTtlMinutes', 1, 1440)
       initNumberInput(config, doc, 'sessionDetailCacheMaxEntries', 100, 4000)
       initCheckbox(config, doc, 'ngVerdictCacheEnabled')
+      initCheckbox(config, doc, 'zenzaShareEnabled')
       initCheckbox(config, doc, 'siteHealthNoticeEnabled')
       var verdictCount = doc.getElementById('ngVerdictCacheCount')
       var showVerdictCount = function() {
@@ -1013,6 +1014,13 @@
         </div>
       </details>
       <details class=card open>
+        <summary>ZenzaWatch連携</summary>
+        <div class=sectionBody>
+          <div class=hint data-keywords="ZenzaWatch ゼンザ 連携 共有">NGの動画ID（最大2万件）と、IDでNGにした投稿者・チャンネルのIDを、ニコニコのブラウザ内保存に書き出します。受け取りに対応したZenzaWatchが必要です。ニコニコのページ側のプログラムからも読める場所です。OFFにすると消します。</div>
+          <div class=row><label><input type=checkbox id=zenzaShareEnabled>NGリストをZenzaWatchへ渡す</label></div>
+        </div>
+      </details>
+      <details class=card open>
         <summary>まるごと保存・復元</summary>
         <div class=sectionBody>
           <div class=hint data-keywords="バックアップ 書き出し 読み込み 復元 初期化 JSON">NGルール・例外・ルールごとの設定・画面ごとの設定をまとめて1つのファイルにします。視聴済みの一覧とNG記憶は入りません。</div>
@@ -1141,6 +1149,7 @@
     sessionDetailCacheTtlMinutes: 'キャッシュを何分まで有効とみなすかです。期限切れは自動削除します。',
     sessionDetailCacheMaxEntries: 'キャッシュ件数の上限です。古いものから削除します。',
     siteHealthNoticeEnabled: '画面を開いて約6秒後に、カードの読み取り・ページ内データ・動画情報の取得が想定どおりか点検し、合わない箇所があれば右下に表示します。「診断をコピー」の内容（URL・動画ID・名前は含みません）を開発者に渡すと原因を特定しやすくなります。',
+    zenzaShareEnabled: '隠す動画のIDと、IDでNGにした投稿者・チャンネルを、このブラウザの www.nicovideo.jp の保存領域へ書き出します。「NGになった動画を記憶する」がOFFのときは、手で登録したNG動画IDと投稿者、補充で読み込む前に外した動画だけを渡します。',
     ngVerdictCacheEnabled: 'タグ・投稿者・ロックタグ数・複合NGでNGと確定した動画IDを、NGの理由になった設定ごとに記憶し、次回は詳細取得を待たずに表示前から隠します。AutoFillも記憶済みの候補を通信せずに除外します。その設定を削除・変更すると、その設定の記憶だけをまとめて消します（複合NGはルール1件ごと）。通常の判定でNGでなくなった動画は記憶から消えて表示に戻ります。日時では消しません。手動の「NG動画ID」一覧には追加しません。上限20万件（約2MB）。',
     autoFillAdMode: '追加動画の広告リボン・提供者表示の取得範囲です。広告者照合の警告・複合NGとは独立しています。無駄を抑えるには「表示動画のみ」を選んでください。',
     selfAdWarningEnabled: '広告者一覧を確認し、投稿者本人によるニコニ広告の可能性を警告します。追加通信が発生します。',

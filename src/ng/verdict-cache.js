@@ -370,6 +370,19 @@
       early = null
     }
 
+    // 161.21: 保存のたびに知らせる（ZenzaWatchへの共有が書き直す）
+    const savedListeners = new Set()
+    const onSaved = fn => { savedListeners.add(fn) }
+    const notifySaved = () => { for (const fn of savedListeners) fn() }
+    // 保存済みの記憶のうち、いまの設定で有効な動画ID（新しい順）。read は同期の (key, 既定値)
+    const sharedIds = function(read) {
+      if (read(ENABLED_KEY, true) === false || read('useGetThumbInfo', true) === false) return []
+      const idx = indexFromRaw(read)
+      const rows = []
+      for (const [key, ids] of parse(read(KEY, ''))) if (valid(key, idx)) ids.forEach((id, i) => rows.push([id, ids.length - i]))
+      return rows.sort((a, b) => a[1] - b[1]).map(r => r[0])
+    }
+
     const persist = async function() {
       saveTimer = null
       if (!store) return
@@ -384,6 +397,7 @@
         removedIds.clear(); droppedGroups.clear()
         enforceCap(buckets); rebuildIndex()
         await store.set(KEY, serialize(buckets))
+        notifySaved()
       } catch (e) {
         console.warn('[NicoNicoRankingNG verdictCache] 保存に失敗', e)
       }
@@ -496,6 +510,7 @@
       if (early) { early.hidden.clear(); releaseAll(early.doc) }
       if (store) await store.set(KEY, serialize(buckets))
       droppedGroups.clear(); removedIds.clear()
+      notifySaved()
     }
 
     // Number of remembered videos NG'd by one setting entry (primary reason).
@@ -542,7 +557,7 @@
 
     return {
       KEY, ENABLED_KEY, PREHIDE_ATTR, CSS, MAX_ENTRIES,
-      installEarly, attach, track, candidateReason, clear, stopEarly, groupSummary, countFor, countForRule, entries, forget, reasonLabel,
+      onSaved, sharedIds, scopedKeys, installEarly, attach, track, candidateReason, clear, stopEarly, groupSummary, countFor, countForRule, entries, forget, reasonLabel,
       reasonOf, valid, indexFromConfig, indexFromRaw, parse, serialize, enforceCap, hash,
       get size() { return byId.size },
       get stats() { return Object.assign({size: byId.size, groups: buckets.size, earlyActive: Boolean(early)}, stats) },
