@@ -45,7 +45,7 @@ try{
    window.GM_xmlhttpRequest=o=>{const id=String(o.url).split('/').pop();if(!String(o.url).includes('/getthumbinfo/')||!details[id]){wire.other++;o.onerror?.({});return {abort(){}};}
     wire.detail++;const timer=setTimeout(()=>o.onload?.({status:200,responseText:details[id]}),1);return {abort(){clearTimeout(timer);o.onabort?.();}};};
    window.fetch=async value=>{const u=new URL(value,location.href);if(u.origin!==location.origin||u.pathname!=='/tag/fixture'){wire.other++;throw Error('Unexpected network');}wire.page++;return new Response(pages[Number(u.searchParams.get('page')||1)]||pages.end,{status:200});};
-  },{settings:{...data.settings,followerWarnEnabled:false,autoFillTargetCount:36,autoFillAdMode:'none',...(mode==='refill-reveal-ng'?{ngMovies:['sm10','sm11','sm12']}:{})},details:Object.fromEntries(data.items.map(x=>[x.id,data.xml(x.id)])),pages:Object.fromEntries([1,2,3,4,5,6,7,8,9].map(i=>[i,data.html(i)]).concat([['end',data.html(20)]]))});
+  },{settings:{...data.settings,followerWarnEnabled:false,autoFillPrefetch:false,autoFillTargetCount:36,autoFillAdMode:'none',...(mode==='refill-reveal-ng'?{ngMovies:['sm10','sm11','sm12']}:{})},details:Object.fromEntries(data.items.map(x=>[x.id,data.xml(x.id)])),pages:Object.fromEntries([1,2,3,4,5,6,7,8,9].map(i=>[i,data.html(i)]).concat([['end',data.html(20)]]))});
   await page.goto('http://nrn.test/tag/fixture');await page.addScriptTag({content:injected});
   await page.waitForFunction(()=>window.countProbe?.().initialized&&!countProbe().fetching,{},{timeout:20000});
   if(mode==='late-ads'){

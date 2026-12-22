@@ -229,7 +229,62 @@
         return inserted
       }
 
+      // 161.12: 取得した検索ページは同じ文書の間（SPA移動中）5分だけ使い回す。
+      var pageCache = (typeof window !== 'undefined' && (window.__nrnPageCache || (window.__nrnPageCache = new Map()))) || new Map()
+      var fetchPageCached = async function(pageNumber, options) {
+        var key = PagerJourney.searchKey(sourceHref) + '#' + pageNumber
+        var copy = function(result) { return {...result, items:result.items.map(function(item) { return {...item} })} }
+        var hit = pageCache.get(key)
+        if (hit && Date.now() - hit.at <= 5 * 60 * 1000) return copy(hit.result)
+        var result = await page.fetchPageItems(pageNumber, options)
+        if (!result?.items?.length) return result
+        pageCache.delete(key); pageCache.set(key, {at:Date.now(), result:result})
+        while (pageCache.size > 12) pageCache.delete(pageCache.keys().next().value)
+        return copy(result)
+      }
+
+      // 次の1ページ分（そのページと、補充で借りる先）を先に読み込んでおく。
+      var prefetchStarted = false
+      var prefetchNextPage = async function(completed) {
+        if (prefetchStarted || page._disposed || useSnapshot || !autoFillActive()) return
+        if (!model.config.autoFillPrefetch?.value || !model.config.spaNavigationFix.value) return
+        prefetchStarted = true
+        var next = currentPageNumber() + 1
+        if (model.config.autoFillPagerMode.value === 'compactSkip') while (completed.has(next)) next++
+        // What this page shows will be omitted there, so it does not count.
+        var shown = new Set([...shownBefore.ids, ...uniqueVisibleRoots(connectedOriginalRoots().concat(connectedInjectedRoots())).map(function(r) { return r.movieId })])
+        var eligible = originalMovieIds.size || 1
+        var rate = Math.max(0.25, Math.min(1, visibleOriginalCount() / eligible || 1))
+        var wanted = Math.ceil(targetCount() / rate)
+        var ids = []
+        var limit = Number(model.config.autoFillMaxExtraPages.value) || 0
+        var pages = limit > 0 ? Math.min(3, limit + 1) : 3
+        try {
+          for (var n = next; n < next + pages && ids.length < wanted; n++) {
+            if (knownLastPage != null && n > knownLastPage) break
+            var result = await fetchPageCached(n, {scope:'PREFETCH', signal:runLifetime.signal, requestId:'PREFETCH-p' + n})
+            if (page._disposed) return
+            if (!result?.items?.length) break
+            result.items.forEach(function(item) {
+              if (!shown.has(item.id) && !CandidateFilter.reason(item, model.config)) { shown.add(item.id); ids.push(item.id) }
+            })
+            model.requestThumbInfo.prefetchDetails?.(ids.slice(0, 96))
+            if (result.hasNextPage === false) break
+          }
+        } catch (e) {
+          // Only a head start: the next page fetches normally if this fails.
+          console.warn(LOG, '先読みに失敗:', e)
+        }
+      }
+
       const spaPagerLinks = new Set()
+      var completedPages = new Set()
+      var prefetchTimer = null
+      var schedulePrefetch = function() {
+        if (prefetchTimer !== null || page._disposed) return
+        prefetchTimer = setTimeout(function() { updatePagerUi('before prefetch'); prefetchNextPage(completedPages) }, 500)
+        listeners.push(function() { clearTimeout(prefetchTimer) })
+      }
       page._refreshPagerAnnotations = function() {
         if (initialized && model.config.spaNavigationFix.value) updatePagerUi('native pager updated')
       }
@@ -245,6 +300,7 @@
             return movie && movie.metadataSettled && movie.error?.type === 'NO_ERROR' && (movie.ng || displayed.has(id))
           })
           if (useSnapshot) journey.restore()
+          completedPages = new Set(completed)
           var scanned = new Set(completed)
           var nativeLinks = Array.from(page.doc.querySelectorAll('a[href]')).filter(a => !a.closest('.nrn-journey-pager')).filter(isNumericPagerAnchor)
             .filter(function(a) { return pageNumberFromHref(a.href) != null })
