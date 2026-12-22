@@ -3,8 +3,9 @@
   // 【役割】削除されたアカウントの投稿かを確かめる（NG条件「削除されたアカウント」）。
   // 【定義する名前】AccountStatus
   // ────────────────────────────────────────────────────────────
-  // getthumbinfo は退会した投稿者の動画に user_id を返さない。ただし同じことは
-  // 他の理由でも起こり得るので、それだけでは削除と判断しない。
+  // getthumbinfo は退会した投稿者の動画に user_id を返さない。検索結果では同じ動画の
+  // 投稿者が「非公開」（IDあり・名前なし）になる。どちらも他の理由でも起こり得るので、
+  // それだけでは削除と判断しない。
   // 投稿者IDを nicoad（広告情報）などから得て、ユーザー情報APIが
   // 「404 かつ errorCode NOT_FOUND」を返したときだけ削除とする（2026-12-22確認）。
   // 通信の失敗やほかの応答は「分からない」のままで、隠さない。
@@ -41,23 +42,30 @@
       const applySupplement = ThumbInfoListener.forSupplement(movies)
       let disposed = false
       const enabled = () => Boolean(movies.config.ngDeletedAccountMovies?.value)
-      // 詳細取得が成功したのに投稿者が無いユーザー投稿動画だけを調べる。
-      const target = movie => Boolean(movie && videoIdPattern.test(movie.id)
-        && movie._nrnDetailAnswered && !movie._nrnDetailContributor && !movie.ownerDeleted)
+      // 調べるのはユーザー投稿動画のうち、検索結果で投稿者が非公開のものと、
+      // 詳細取得が成功したのに投稿者が無いものだけ。前者は詳細取得を待たない
+      // （タグのNGなどが無いと、詳細はそもそも取得されない）。
+      const target = movie => Boolean(movie && videoIdPattern.test(movie.id) && !movie.ownerDeleted
+        && !movie._nrnDetailContributor
+        && (movie._nrnDetailAnswered || movie._nrnSearchContributor?.visibility === 'hidden'))
       async function begin(movie) {
         if (disposed || !enabled() || !target(movie) || movie._nrnAccountPending) return
-        // すでに別の条件で隠れている動画には通信しない（詳細を開いたときは調べる）。
-        if (movie.ng && !movie._detailsRequested) return
+        // 別の条件で隠れている動画も調べる。隠した動画を表示したときに名前が出るように。
         const known = movie._nrnSearchContributor || movie._nrnOwnerSupplement?.owner
         if (known && known.type !== 'user') return
         const key = movie.id + ':' + (known?.id ?? '')
         if (attempted.has(key)) return
         attempted.add(key)
         movie._nrnAccountPending = true
-        let userId = known?.id ?? null
         try {
+          // 保存済みの詳細と名前は、この直後に反映される。反映を待ってから調べる。
+          await new Promise(resolve => setTimeout(resolve,0))
+          if (disposed || movie._nrnDetailContributor) return
+          const now = movie._nrnSearchContributor || movie._nrnOwnerSupplement?.owner
+          if (now && now.type !== 'user') return
+          let userId = now?.id ?? null
           // 名前と画像も広告情報から取り込む（削除後はここにしか残らない）。
-          if (!known || known.name == null || !known.iconUrl) {
+          if (!movie.owner?.name) {
             const result = await ownerNames?.getData(movie.id,'ownerId').catch(() => null)
             const data = result?.data
             if (disposed) return
