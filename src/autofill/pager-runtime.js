@@ -234,13 +234,191 @@
       var fetchPageCached = async function(pageNumber, options) {
         var key = PagerJourney.searchKey(sourceHref) + '#' + pageNumber
         var copy = function(result) { return {...result, items:result.items.map(function(item) { return {...item} })} }
-        var hit = pageCache.get(key)
-        if (hit && Date.now() - hit.at <= 5 * 60 * 1000) return copy(hit.result)
-        var result = await page.fetchPageItems(pageNumber, options)
-        if (!result?.items?.length) return result
-        pageCache.delete(key); pageCache.set(key, {at:Date.now(), result:result})
-        while (pageCache.size > 12) pageCache.delete(pageCache.keys().next().value)
-        return copy(result)
+        var entry = pageCache.get(key)
+        if (!entry || Date.now() - entry.at > 5 * 60 * 1000) {
+          entry = {at:Date.now(), promise:page.fetchPageItems(pageNumber, options)}
+          pageCache.delete(key); pageCache.set(key, entry)
+          while (pageCache.size > 48) pageCache.delete(pageCache.keys().next().value)
+          var forget = function() { if (pageCache.get(key) === entry) pageCache.delete(key) }
+          entry.promise.then(function(result) { if (!result?.items?.length) forget() }, forget)
+        }
+        var result = await entry.promise
+        return result?.items ? copy(result) : result
+      }
+
+      // 161.20: NGが多いときは、足りない分を見積もって何ページかを同時に読み、
+      // NGタグ・NG投稿者は詳細を1件ずつ取る前にまとめて外す。表示と順番は今まで通り。
+      var bulk = (typeof window !== 'undefined' && (window.__nrnBulk || (window.__nrnBulk = {parallel:4, snapshot:true, tags:new Map(), queries:new Map()}))) || {parallel:4, snapshot:true, tags:new Map(), queries:new Map()}
+      var bulkActive = function() {
+        return Boolean(model.config.autoFillBulkSkip?.value) && !useSnapshot
+          && (typeof ScreenScope === 'undefined' || ScreenScope.ngEnabled(model.config))
+      }
+      // A rule limited to some screens or not fully hiding is left to the normal check.
+      var plainRule = function(store, value) {
+        if (typeof RuleMeta === 'undefined') return true
+        var key = RuleMeta.key(store, value), screens = RuleMeta.get(model.config, key).screens
+        return !(Array.isArray(screens) && screens.length) && RuleMeta.hideStyle(model.config, [key]) === 'hide'
+      }
+      var bulkNgReason = function(item) {
+        if (!bulkActive()) return ''
+        var owner = OwnerEvidence.normalize(item.owner) || OwnerEvidence.normalize(item.__nrnSearchItem?.owner)
+        // 例外（必ず表示）に当たる可能性がある候補は詳しい判定に回す
+        if (typeof AutoAllow !== 'undefined' && AutoAllow.mayShow(model.config, owner, false)) return ''
+        if (owner) {
+          var store = owner.type === 'channel' ? 'ngChannelIds' : 'ngUserIds'
+          var id = OwnerId.safe(owner.id)
+          if (id !== null && model.config[store].set.has(id) && plainRule(store, id)) return 'bulkOwner'
+        }
+        for (var tag of bulk.tags.get(item.id) || []) {
+          if (model.config.ngTags.set.has(tag) && plainRule('ngTags', tag)) return 'bulkTag'
+        }
+        return ''
+      }
+      var loadBulkTags = async function(items) {
+        if (!bulkActive() || !bulk.snapshot || !model.config.ngTags.set.size) return
+        var ids = items.map(function(item) { return item.id }).filter(function(id) { return /^(sm|nm|so)\d+$/.test(id) && !bulk.tags.has(id) })
+        var requests = []
+        for (var i = 0; i < ids.length; i += 100) requests.push((function(chunk) {
+          var params = new URLSearchParams({q:'', targets:'title', fields:'contentId,tags', _sort:'-startTime', _offset:'0', _limit:String(chunk.length), _context:'NicoNicoRankingNG'})
+          chunk.forEach(function(id, n) { params.set('filters[contentId][' + n + ']', id) })
+          return gmRequest({method:'GET', url:SnapshotOwnerSource.endpoint + '?' + params, timeout:5000, _nrnKind:'snapshot', _nrnLane:'run'}).then(function(res) {
+            var json = res?.status === 200 ? JSON.parse(res.responseText) : null
+            if (json?.meta?.status !== 200 || !Array.isArray(json.data)) throw new Error('snapshot ' + res?.status)
+            // Videos too new for the index get no entry and are checked one by one.
+            json.data.forEach(function(row) {
+              if (typeof row.tags === 'string') bulk.tags.set(row.contentId, row.tags.toUpperCase().split(/\s+/).filter(Boolean))
+            })
+            while (bulk.tags.size > 5000) bulk.tags.delete(bulk.tags.keys().next().value)
+          })
+        })(ids.slice(i, i + 100)))
+        try { await Promise.all(requests) }
+        catch (e) {
+          if (page._disposed || e?.name === 'AbortError') return
+          bulk.snapshot = false // Refused or broken: back to one-by-one checks.
+          console.warn(LOG, 'タグのまとめ取得をやめます:', e)
+        }
+      }
+      // 本家の検索ページと同じ検索API（nvapi /v2/search/video）は1回で96件＝3ページ分を返す。
+      // URLから組み立てた条件がHTMLの1ページと同じ順番になると確かめられた検索だけで使う。
+      var apiQueries = function() {
+        var url = new URL(sourceHref), match = url.pathname.match(/^\/(tag|search)\/([^/]+)\/?$/)
+        if (!match) return []
+        var known = ['page','sort','order','l_range','f_range','start','end','genre','ref','rf','rp','ra','from']
+        for (var key of url.searchParams.keys()) if (!known.includes(key)) return []
+        var keys = {h:'hot',f:'registeredAt',v:'viewCount',n:'lastCommentTime',r:'commentCount',m:'mylistCount',l:'duration',likeCount:'likeCount',
+          hot:'hot',registeredAt:'registeredAt',viewCount:'viewCount',lastCommentTime:'lastCommentTime',commentCount:'commentCount',mylistCount:'mylistCount',duration:'duration'}
+        var base = {sensitiveContents:'mask'}
+        try { base[match[1] === 'tag' ? 'tag' : 'keyword'] = decodeURIComponent(match[2]) } catch (_) { return [] }
+        var p = url.searchParams, range = Number(p.get('l_range')), since = Number(p.get('f_range')), date = /^\d{4}-\d{2}-\d{2}$/
+        if (range === 1) base.maxDuration = 300
+        if (range === 2) base.minDuration = 1200
+        var hours = {4:1, 1:24, 2:168, 3:720, 5:8760}[since]
+        if (hours) base.minRegisteredAt = new Date(Date.now() - hours * 3600000).toISOString()
+        if (date.test(p.get('start') || '')) base.minRegisteredAt = p.get('start') + 'T00:00:00+09:00'
+        if (date.test(p.get('end') || '')) base.maxRegisteredAt = p.get('end') + 'T23:59:59+09:00'
+        if (p.get('genre') && p.get('genre') !== 'all') base.genres = p.get('genre')
+        var sort = p.get('sort'), order = p.get('order') === 'a' || p.get('order') === 'asc' ? 'asc' : 'desc'
+        if (sort && !keys[sort] && sort !== 'p' && sort !== 'personalized') return []
+        // URLに並び順が無いときは、利用者の既定の並び順の候補を順に確かめる
+        var sorts = !sort ? [['registeredAt', order], ['hot', 'none']]
+          : keys[sort] ? [[keys[sort], keys[sort] === 'hot' ? 'none' : order]] : [['personalized', 'none']]
+        return sorts.map(function(x) { return {...base, sortKey:x[0], sortOrder:x[1]} })
+      }
+      var fetchApiPage = async function(query, apiPage, signal) {
+        var res = await Network.fetchResponse('https://nvapi.nicovideo.jp/v2/search/video?' + new URLSearchParams({...query, pageSize:96, page:apiPage}), {
+          credentials:'include', signal:signal, headers:{'X-Frontend-Id':'6', 'X-Frontend-Version':'0'}
+        }, 15000, {run:page._diagnostics, kind:'page', lane:'run'})
+        var json = res.ok ? await res.json() : null
+        if (json?.meta?.status !== 200 || !Array.isArray(json.data?.items)) throw Object.assign(new Error('nvapi search ' + res.status), {status:res.status})
+        return json.data
+      }
+      // The three result pages inside one API answer, shaped like fetchPageItems.
+      var apiSitePages = function(data, apiPage, playlist) {
+        return [0,1,2].map(function(i) {
+          var items = data.items.slice(i * 32, i * 32 + 32).filter(function(item) { return !item.requireSensitiveMasking })
+            .map(function(item) { return {...item, __nrnPlaylist:playlist, __nrnSearchItem:SearchItemAdapter.tryNormalize(item)} })
+          var owners = items.map(function(item) { return OwnerEvidence.normalize(item.owner) })
+          if (owners.length && owners.every(Boolean)) {
+            var keys = owners.map(function(o) { return o.type + ':' + o.id }), counts = new Map()
+            keys.forEach(function(k) { counts.set(k, (counts.get(k) || 0) + 1) })
+            items.forEach(function(item, n) { item.__nrnPageContributorCount = counts.get(keys[n]) })
+          }
+          return {items:items, maxPage:null, pageNumber:(apiPage - 1) * 3 + i + 1,
+            hasNextPage:data.items.length > (i + 1) * 32 || data.hasNext === true}
+        })
+      }
+      // true: 'first' と続きのページをAPIから用意できた
+      var primeFromApi = async function(first, count, signal) {
+        if (bulk.api === false) return false
+        var key = PagerJourney.searchKey(sourceHref)
+        try {
+          var known = bulk.queries.get(key)
+          if (known === undefined) {
+            var candidates = apiQueries()
+            if (!candidates.length) { bulk.queries.set(key, false); return false }
+            var sample = await fetchPageCached(first, {scope:'RUN', signal:signal, requestId:'RUN-bulk-p' + first})
+            var ids = function(list) { return list.map(function(item) { return item.id }).join() }
+            var apiPage = Math.ceil(first / 3)
+            known = false
+            for (var query of candidates) {
+              var data = await fetchApiPage(query, apiPage, signal)
+              if (ids(apiSitePages(data, apiPage, null)[(first - 1) % 3].items) !== ids(sample.items)) continue
+              known = {query:query, playlist:sample.items[0]?.__nrnPlaylist ?? null}
+              break
+            }
+            bulk.queries.set(key, known)
+          }
+          if (!known) return false
+          var from = Math.ceil(first / 3), to = Math.min(Math.ceil((first + count - 1) / 3), from + 3, 50)
+          if (from > 50) return false
+          await Promise.all(Array.from({length:to - from + 1}, async function(_, i) {
+            var apiPage = from + i
+            var data = await fetchApiPage(known.query, apiPage, signal)
+            apiSitePages(data, apiPage, known.playlist).forEach(function(result) {
+              var cacheKey = key + '#' + result.pageNumber
+              if (result.pageNumber >= first && result.items.length && !pageCache.has(cacheKey)) {
+                pageCache.set(cacheKey, {at:Date.now(), promise:Promise.resolve(result)})
+              }
+            })
+          }))
+          return true
+        } catch (e) {
+          if (e?.name !== 'AbortError') {
+            bulk.api = false
+            if ([403, 429, 503].includes(e?.status)) bulk.parallel = 0
+            console.warn(LOG, 'まとめ取得APIをやめます:', e)
+          }
+          return false
+        }
+      }
+      var primePages = async function(first, signal) {
+        if (!bulkActive() || bulk.parallel < 2) return
+        var key = PagerJourney.searchKey(sourceHref)
+        if (pageCache.has(key + '#' + first) && Date.now() - pageCache.get(key + '#' + first).at <= 5 * 60 * 1000) return
+        var shortage = targetCount() - visibleTotalCount() - candidatePool.length
+        if (shortage <= 0) return
+        var seen = totalFetchedItems, passed = seen - totalCheapPrefilteredNg - totalDuplicatesRemoved
+        var eligible = originalMovieIds.size || 1
+        var rate = (lastAcceptanceRate ?? visibleOriginalCount() / eligible) * (seen ? Math.max(0, passed) / seen : 1)
+        var count = Math.min(12, Math.ceil(shortage / Math.max(0.02, rate) / 32))
+        var limit = Number(model.config.autoFillMaxExtraPages.value) || 0
+        if (limit > 0) count = Math.min(count, limit - fetchedExtraPages)
+        if (knownLastPage != null) count = Math.min(count, knownLastPage - first + 1)
+        if (count < 2) return
+        if (!await primeFromApi(first, count, signal)) {
+          if (signal?.aborted || bulk.parallel < 2) return
+          await Promise.all(Array.from({length:Math.min(count, bulk.parallel)}, function(_, i) {
+            return fetchPageCached(first + i, {scope:'RUN', signal:signal, requestId:'RUN-bulk-p' + (first + i)}).catch(function(e) {
+              // Fetch again one at a time; stop reading ahead if the site refuses.
+              if (e?.name !== 'AbortError') bulk.parallel = [403, 429, 503].includes(e?.status) ? 0 : 1
+              return null
+            })
+          }))
+        }
+        var ready = await Promise.all(Array.from({length:count}, function(_, i) {
+          return pageCache.get(key + '#' + (first + i))?.promise.catch(function() { return null })
+        }))
+        await loadBulkTags(ready.flatMap(function(r) { return r?.items || [] }))
       }
 
       // 次の1ページ分（そのページと、補充で借りる先）を先に読み込んでおく。
@@ -265,8 +443,10 @@
             var result = await fetchPageCached(n, {scope:'PREFETCH', signal:runLifetime.signal, requestId:'PREFETCH-p' + n})
             if (page._disposed) return
             if (!result?.items?.length) break
+            await loadBulkTags(result.items)
+            if (page._disposed) return
             result.items.forEach(function(item) {
-              if (!shown.has(item.id) && !CandidateFilter.reason(item, model.config)) { shown.add(item.id); ids.push(item.id) }
+              if (!shown.has(item.id) && !CandidateFilter.reason(item, model.config) && !bulkNgReason(item)) { shown.add(item.id); ids.push(item.id) }
             })
             model.requestThumbInfo.prefetchDetails?.(ids.slice(0, 96))
             if (result.hasNextPage === false) break
