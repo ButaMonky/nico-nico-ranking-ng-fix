@@ -87,8 +87,25 @@ try {
   await press('投稿者Bのユーザー IDをNG'.replace(' ', ''));
   await quiet();
   assert.match(await page.evaluate(() => sessionStorage.getItem('gm')), /ngUserIds[^\]]*22/);
+  // 押した行は閉じるまで残り、「必ず表示」は出ない
+  assert.equal(await page.locator('.nrn-ol-row:visible').count(), 3);
+  assert.equal(await page.getByRole('button', {name:'投稿者Bを必ず表示'}).count(), 0);
+  // 開き直すと IDでNGした相手は出ない。チェックを入れると一番下に出る
+  await page.keyboard.press('Escape');
+  const reopen = async () => {
+    await page.locator('#nrn-header-ng-menu').click();
+    await page.getByRole('menuitem', {name:/NGされた投稿者を見る/}).click();
+  };
+  await reopen();
+  const visible = () => page.locator('.nrn-ol-row:visible .nrn-ol-name').allTextContents();
+  assert.deepEqual(await visible(), ['投稿者A', '投稿者C']);
+  assert.match(await page.locator('.nrn-ol .nrn-ui-sheet-sub').textContent(), /IDでNGした1人は表示していません/);
+  await page.getByLabel('IDでNGした投稿者も表示').check();
+  await page.waitForFunction(() => [...document.querySelectorAll('.nrn-ol-row:not([hidden]) .nrn-ol-name')].at(-1).textContent === '投稿者B');
+  assert.equal(await page.getByRole('button', {name:'投稿者Bを必ず表示'}).count(), 0);
   await press('投稿者BのIDのNGを取り消す');
   await warned();
+  await page.getByLabel('IDでNGした投稿者も表示').uncheck();
   await press('投稿者Bの警告を今後は表示しない');
   await quiet();
   assert.equal(await page.locator('[data-decoration-video-id="sm2"].nrn-hide').count(), 1, 'the NG itself stays');
