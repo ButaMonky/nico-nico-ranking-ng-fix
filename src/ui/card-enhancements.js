@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/ui/card-enhancements.js
+  // 【役割】カードの補助表示。NGに当たった理由の表示、NG語の強調。
+  // 【定義する名前】CardEnhancements
+  // ────────────────────────────────────────────────────────────
   var CardEnhancements = (function() {
     function highlight(node, terms) {
       if (!node) return
@@ -195,13 +200,13 @@
 .nrn-owner-replaced, .nrn-info-expanded .nrn-compact-owner { display:none !important; }
 .nrn-owner-row { min-width:0; }
 .nrn-owner-unavailable { color:#828892 !important; }
-.nrn-page-consumed { background:repeating-linear-gradient(135deg,transparent,transparent 5px,#8c929755 5px,#8c929755 6px); text-decoration:line-through; }
+.nrn-page-consumed { background:repeating-linear-gradient(135deg,transparent,transparent 5px,#8c929755 5px,#8c929755 6px); }
 .nrn-native-pager-replaced { display:none !important; }
 /* Keep page numbers/ranges atomic under native body overflow-wrap:anywhere.
    Scope to our replacement or annotated native pager; keep native sizes/SVGs. */
 .nrn-journey-pager, nav[data-scope="pagination"]:has(.nrn-page-consumed) { flex-shrink:0; white-space:nowrap; }
 .nrn-journey-pager > [data-part], nav[data-scope="pagination"]:has(.nrn-page-consumed) > [data-part] { flex-shrink:0; white-space:nowrap; overflow-wrap:normal; }
-.nrn-pager-summary { display:block; font-size:12px; color:#626a75; margin:4px 0; }
+.nrn-pager-summary { display:table; font-size:12px; line-height:22px; padding:0 10px; border-radius:11px; background:#eef0f2; color:#4b535c; margin:6px auto 0; }
 a.nrn-parsed[data-anchor-detail="nicoad"] { padding-bottom:28px; }
 a.nrn-parsed[data-anchor-detail="nicoad"] > .nrn-movie-info-toggle { background:#fff; box-shadow:0 0 0 1px #aeb5be; }
 `

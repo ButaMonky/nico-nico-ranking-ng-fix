@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/legacy/main-prefix.js
+  // 【役割】Main（起動処理）の前半。ページから読み取った動画行を Movie にして画面と結びつける setup、モデル一式を作る createModel など。ここで始まる Main の即時関数は app/bootstrap.js で閉じる。
+  // 【定義する名前】Main（内部: setup, createModel）
+  // ────────────────────────────────────────────────────────────
   var Main = (function() {
     var initialDocumentUrl = location.href
     var MAINTENANCE_MANIFEST = Object.freeze({
@@ -41,6 +46,14 @@
       result.bindToConfig(movieViewMode.config)
       result.bindToMovie(movie)
       CardEnhancements.attach(result, movie, page)
+      // 161: 新しいカード表示（1行・印）と NG ボタン。見た目は ui/card-badges.js・ui/card-ng.js。
+      // 本家がカードを作り直したとき（リスト/タイル切り替えなど）は result-layout.js が付け直す。
+      result._attachCardUi = function() {
+        result._disposeBadges?.(); result._disposeCardNg?.()
+        if (typeof CardBadges !== 'undefined') CardBadges.attach(result, movie, page, movieViewMode.config)
+        if (typeof CardNg !== 'undefined') CardNg.attach(result, movie, page, movieViewMode.config)
+      }
+      result._attachCardUi()
       return result
     }
     var createMovieRoots = function(resultsOfParsing, model, page, controller) {
@@ -56,11 +69,6 @@
     var setup = function(resultsOfParsing, model, page, controller) {
       model.createMovies(resultsOfParsing)
       createMovieRoots(resultsOfParsing, model, page, controller)
-    }
-    var createMessageElem = function(doc, message) {
-      var result = doc.createElement('p')
-      result.textContent = message
-      return result
     }
     function gmXmlHttpRequest() {
       if (typeof GM_xmlhttpRequest === 'undefined')
@@ -196,8 +204,20 @@
         },
         bindToModel(model) {
           this._bindToConfig(model.config)
+          page._model = model
+          model.config._nrnSettingsContext = {page, model}
+          if (typeof CardNg !== 'undefined' && !page._cardNgKeys) page._cardNgKeys = CardNg.installKeys(page)
+          // 161: ヘッダーの「NG ○件 ▾」メニュー（以前の「NG動画を表示」チェックボックスの代わり）
+          if (typeof HeaderMenu !== 'undefined') {
+            page._headerMenu?.dispose()
+            page._headerMenu = HeaderMenu.create(page, model)
+            configBar.headerElem?.remove()
+            configBar.headerElem = page._headerMenu.elem
+            page.addConfigBar(configBar)
+          }
           // BRUSH-066: keep the NG count beside "NG動画を表示" current.
           var cancel = null
+          var lastCount = -1
           var update = function() {
             cancel = null
             if (page._disposed) return
@@ -209,6 +229,8 @@
             }
             var excluded = typeof page._autoFillNgExcluded === 'function' ? page._autoFillNgExcluded() : 0
             configBar.setNgCount(ids.size, model.config.ngMovieVisible.value, excluded)
+            page._headerMenu?.setCount(ids.size, model.config.ngMovieVisible.value, excluded)
+            if (ids.size !== lastCount) { lastCount = ids.size; page._onNgCountChanged?.() }
           }
           var schedule = function() { if (!cancel && !page._disposed) cancel = nrnRequestFrame(update) }
           model.movieViewModes.on('movieViewModeChanged', schedule)
@@ -267,7 +289,12 @@
           '@keyframes nrn-status-pulse { 0%,100% { box-shadow:0 2px 10px rgba(0,0,0,.35),0 0 0 0 rgba(255,255,255,.10); } 50% { box-shadow:0 2px 14px rgba(0,0,0,.45),0 0 0 5px rgba(255,255,255,.04); } }',
           '#nrn-status-badge.nrn-status-busy { animation:nrn-status-pulse 1.6s ease-in-out infinite; padding-left:30px !important; }',
           '#nrn-status-badge.nrn-status-busy::before { content:""; position:absolute; left:10px; top:12px; width:10px; height:10px; border:2px solid rgba(255,255,255,.28); border-top-color:#fff; border-radius:50%; animation:nrn-status-spin .75s linear infinite; }',
-          '@media (prefers-reduced-motion: reduce) { #nrn-status-badge.nrn-status-busy, #nrn-status-badge.nrn-status-busy::before { animation:none !important; } }'
+          '@media (prefers-reduced-motion: reduce) { #nrn-status-badge.nrn-status-busy, #nrn-status-badge.nrn-status-busy::before { animation:none !important; } }',
+          // 161: 1行の丸い表示（押すと詳しく）。終わったら消える。
+          '#nrn-status-badge[data-nrn-pill="true"] { border-radius:18px !important; padding:8px 14px !important; white-space:nowrap !important; font-family:inherit !important; font-size:13px !important; line-height:20px !important; cursor:pointer !important; user-select:none !important; transition:opacity .3s; }',
+          '#nrn-status-badge[data-nrn-pill="true"].nrn-status-busy { padding-left:32px !important; }',
+          '#nrn-status-badge[data-nrn-pill="true"].nrn-status-busy::before { top:12px; }',
+          '#nrn-status-badge[hidden] { display:none !important; }'
         ].join('\n')
         ;(doc.head || doc.documentElement).appendChild(style)
       }

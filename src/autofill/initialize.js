@@ -1,3 +1,7 @@
+      // ────────────────────────────────────────────────────────────
+      // 【ファイル】src/autofill/initialize.js
+      // 【役割】（setupAutoFill の終わり）初期化、設定変更への反応、「NG動画を表示」で除外済みの動画を出す処理。ここで setupAutoFill が閉じる。
+      // ────────────────────────────────────────────────────────────
 
       // -------------------- initialize --------------------
       var initialize = async function() {
@@ -322,12 +326,13 @@
         })
         if (!items.length) return
         var tiles = page._createInjectedTiles(items)
+        var existingInjected = connectedInjectedRoots()
         var parsed = items.map(function(item, i) {
           var tile = tiles[i]
           var ordinal = candidateFilter.order(item)
           tile.dataset.nrnCandidateOrder = String(ordinal)
           tile.dataset.nrnRevealedNg = 'true'
-          var later = connectedInjectedRoots().find(function(root) {
+          var later = existingInjected.find(function(root) {
             return root.elem.parentNode === tile.parentNode && injectedOrder(root) > ordinal
           })
           if (later) tile.parentNode.insertBefore(tile, later.elem)
@@ -378,7 +383,7 @@
         }
       })
 
-      model.config.autoFillTargetCount.on('changed', function() {
+      var onTargetChanged = function() {
         stopRefillIfUnneeded()
         gaveUp = false
         stopReason = ''
@@ -387,7 +392,10 @@
         rebalanceOverflow()
         updateStatus()
         maybeFetchMore()
-      })
+      }
+      model.config.autoFillTargetCount.on('changed', onTargetChanged)
+      // 161.1: 検索ごとの補充数
+      if (model.config.searchOverridesJson) model.config.searchOverridesJson.on('changed', onTargetChanged)
 
       model.config.autoFillAdMode.on('changed', function(v) {
         console.log(LOG, '広告設定変更:', v)
@@ -458,6 +466,9 @@
         console.log(LOG, 'キャッシュ最大件数変更:', {maxEntries:v, backend:detailCache.diagnostics()})
         updateStatus()
       })
+
+      // 例外やNGの変更で件数が変わったら、右下の表示も合わせる。
+      page._onNgCountChanged = function() { if (initialized) updateStatus() }
 
       model.config.statusAnimationEnabled.on('changed', function(v) {
         console.log(LOG, 'ステータスアニメーション設定変更:', v)

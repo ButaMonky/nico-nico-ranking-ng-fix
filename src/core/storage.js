@@ -1,12 +1,14 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/core/storage.js
+  // 【役割】設定値の保存単位。1つの値を持つ Store と、NGタグ・NG投稿者などの一覧を持つ ArrayStore。値が変わると 'changed' を通知する。
+  // 【定義する名前】Store, ArrayStore
+  // ────────────────────────────────────────────────────────────
   var ArrayStore = (function(_super) {
     var isObject = function(v) {
       return v === Object(v)
     }
     var valueIfObj = function(v) {
       return isObject(v) ? v.value : v
-    }
-    var toUpperCase = function(s) {
-      return s.toUpperCase()
     }
     var ArrayStore = function(getValue, setValue, key, caseInsensitive) {
       _super.call(this)
@@ -19,14 +21,24 @@
       this._mutationQueue = Promise.resolve()
     }
     ArrayStore.prototype = createObject(_super.prototype, {
+      // 一覧（値だけ）と集合は、中身が変わるまで作り直さない。
+      // 原作者版は参照のたびに全件から作り直しており、NG判定の中で
+      // 何度も呼ばれるため、リストが大きいと目に見えて遅くなっていた。
+      // 返す配列・集合は共有なので、呼び出し側で書き換えないこと。
       get array() {
-        return this.arrayWithText.map(valueIfObj)
+        if (!this._arrayCache) this._arrayCache = this.arrayWithText.map(valueIfObj)
+        return this._arrayCache
+      },
+      _contentsChanged() {
+        this._arrayCache = null
+        this._setCache = null
       },
       get arrayWithText() {
         return this._arrayWithText
       },
       _isIntegerIdStore() {
         return this.key === 'ngUserIds' || this.key === 'ngChannelIds'
+          || this.key === 'allowUserIds' || this.key === 'allowChannelIds'
       },
       _normalizeValue(value) {
         if (this._isIntegerIdStore()) {
@@ -57,7 +69,8 @@
         return new Set(values.map(this._normalizeValue.bind(this)))
       },
       get set() {
-        return this._setOf(this.array)
+        if (!this._setCache) this._setCache = this._setOf(this.array)
+        return this._setCache
       },
       _toUpperCaseIfRequired(value) {
         return this._normalizeValue(value)
@@ -65,12 +78,21 @@
       _concat(value, text) {
         return this.arrayWithText.concat(text ? {value, text} : value)
       },
-      add(value, text) {
+      _add(value, text) {
         value = this._normalizeValue(value)
         if (this.set.has(value)) return false
         this.arrayWithText.push(text ? {value: value, text: text} : value)
-        this.setValue(this.key, JSON.stringify(this.arrayWithText))
+        this._contentsChanged()
+        return true
+      },
+      _persistAndEmit() {
+        var written = this.setValue(this.key, JSON.stringify(this.arrayWithText))
         this.emit('changed', this.set)
+        return written
+      },
+      add(value, text) {
+        if (!this._add(value, text)) return false
+        this._persistAndEmit()
         return true
       },
       _enqueueMutation(task) {
@@ -84,8 +106,9 @@
         var self = this
         return this._enqueueMutation(async function() {
           await self.sync()
-          var changed = self.add(value, text)
-          await Promise.resolve(self.setValue(self.key, JSON.stringify(self.arrayWithText)))
+          // 保存は1回だけ（以前は add() の中と、ここで2回書いていた）。
+          var changed = self._add(value, text)
+          if (changed) await Promise.resolve(self._persistAndEmit())
           return changed
         })
       },
@@ -98,8 +121,8 @@
         }, this)
         if (filtered.length === 0) return
         this.arrayWithText.push(...filtered)
-        this.setValue(this.key, JSON.stringify(this.arrayWithText))
-        this.emit('changed', this.set)
+        this._contentsChanged()
+        this._persistAndEmit()
       },
       _reject(values) {
         var valueSet = this._setOf(values)
@@ -107,33 +130,39 @@
           return !valueSet.has(this._toUpperCaseIfRequired(valueIfObj(v)))
         }, this)
       },
-      remove(values) {
+      _remove(values) {
         const oldVals = this.arrayWithText
         const newVals = this._reject(values)
         if (oldVals.length === newVals.length) return false
         this._arrayWithText = newVals
-        this.setValue(this.key, JSON.stringify(newVals))
-        this.emit('changed', this.set)
+        this._contentsChanged()
+        return true
+      },
+      remove(values) {
+        if (!this._remove(values)) return false
+        this._persistAndEmit()
         return true
       },
       removeAsync(values) {
         var self = this
         return this._enqueueMutation(async function() {
           await self.sync()
-          var changed = self.remove(values)
-          await Promise.resolve(self.setValue(self.key, JSON.stringify(self.arrayWithText)))
+          var changed = self._remove(values)
+          if (changed) await Promise.resolve(self._persistAndEmit())
           return changed
         })
       },
       clear() {
         if (!this.arrayWithText.length) return
         this._arrayWithText = []
+        this._contentsChanged()
         this.setValue(this.key, '[]')
         this.emit('changed', new Set())
       },
       async sync() {
         var raw = JSON.parse(await this.getValue(this.key, '[]'))
         this._arrayWithText = raw.map(this._normalizeStoredEntry.bind(this))
+        this._contentsChanged()
       },
       async verifyPersisted(value) {
         value = this._normalizeValue(value)

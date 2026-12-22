@@ -44,6 +44,8 @@ try {
  await frame.getByLabel('条件の比較方法',{exact:true}).first().selectOption('lt');
  // The hand-made test sample: blank = unknown (pending), 0 = known.
  await frame.locator('.re-simulator summary').click();
+ // 結果は描画のあとに入るので、出るまで待ってから読む（負荷が高いと間に合わないことがあった）。
+ await frame.locator('.re-test-results',{hasText:'情報不足 → 判定保留'}).waitFor();
  assert.match(await frame.locator('.re-test-results').textContent(),/情報不足 → 判定保留/);
  assert.match(await frame.locator('.re-test-results').textContent(),/未取得/);
  const likes=frame.getByLabel('試すいいね数',{exact:true});

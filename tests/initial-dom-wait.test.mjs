@@ -31,3 +31,10 @@ test('wrong video identity on the same element is not ready',async()=>{
  const result=await run({raw:[card],expected:[card],candidates:[{movieId:'sm2',elem:card}]});
  assert.equal(result.elapsed,1500);
 });
+test('sidebar short videos are not counted as search results',()=>{
+ const from=source.indexOf('      var currentOriginalRootCandidates ='),to=source.indexOf('      // Physical slots',from);
+ const root=(id,anchorArea)=>({movieId:id,elem:{isConnected:true,dataset:anchorArea?{anchorArea}:{}}});
+ const candidates=vm.runInNewContext(source.slice(from,to)+';currentOriginalRootCandidates',{page:{movieRoots:[
+  root('ss1','right,related_short_videos'),root('sm1','main'),root('sm2')]}});
+ assert.deepEqual(Array.from(candidates(),r=>r.movieId),['sm1','sm2']);
+});

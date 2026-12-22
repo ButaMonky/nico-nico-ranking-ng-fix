@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/diagnostics/site-health.js
+  // 【役割】ニコニコの仕様変更の検知と通知（カードやAPIの形が想定と違うとき）。
+  // 【定義する名前】SiteHealth
+  // ────────────────────────────────────────────────────────────
   // BRUSH-064: ニコニコの仕様変更を知らせる「健康診断」。
   //
   // 対象画面で起動してしばらく後に、スクリプトが頼っている箇所を点検する。
@@ -31,6 +36,7 @@
     // Problems that point at a site change rather than the connection.
     const SITE_CHANGE = new Set(['contentRoot','cards','partialCards','unreadLinks','pageData','detailApi','pageApi'])
     const CHECK_AFTER_MS = 6000
+    const RECHECK_AFTER_MS = 3000
     const MIN_REQUESTS = 6
     const NOTICE_ID = 'nrn-health-notice'
 
@@ -169,16 +175,20 @@
     // first detail requests to finish. Returns a cancel function.
     const schedule = function(doc, page, options = {}) {
       const enabled = options.enabled || (() => true)
-      const timer = setTimeout(function() {
+      let rechecked = false
+      const check = function() {
         if (page._disposed || !enabled()) return
         const input = collect(doc, page, options)
         const problems = evaluate(input)
+        // カードの描画と点検が重なると誤報になるため、もう一度見ても合わないときだけ知らせる。
+        if (problems.length && !rechecked) { rechecked = true; timer = setTimeout(check, RECHECK_AFTER_MS); return }
         if (problems.length) {
           console.warn('[NicoNicoRankingNG health] 想定と違う箇所:', problems.map(p => p.id).join(', '), input)
           showNotice(doc, input, problems)
         }
         options.onResult?.(input, problems)
-      }, options.delayMs ?? CHECK_AFTER_MS)
+      }
+      let timer = setTimeout(check, options.delayMs ?? CHECK_AFTER_MS)
       return function cancel() { clearTimeout(timer); clearNotice(doc) }
     }
 

@@ -1,3 +1,7 @@
+      // ────────────────────────────────────────────────────────────
+      // 【ファイル】src/autofill/developer-diagnostics.js
+      // 【役割】（setupAutoFill の続き）開発者向けの状態表示と診断。
+      // ────────────────────────────────────────────────────────────
 
       // -------------------- Developer diagnostics --------------------
       var developerSuiteRunning = false

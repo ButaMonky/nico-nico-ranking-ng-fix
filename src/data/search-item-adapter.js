@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/data/search-item-adapter.js
+  // 【役割】検索ページの meta[name=server-response]（$getSearchVideoV2）から動画情報を読み取る。
+  // 【定義する名前】SearchItemAdapter
+  // ────────────────────────────────────────────────────────────
 
   // Pure adapter for search items in meta[name="server-response"]
   // (data.response.$getSearchVideoV2.data.items[]). It copies only fields

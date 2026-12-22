@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/legacy/movie-models.js
+  // 【役割】動画のモデル。タイトル・タグ・投稿者などを持ち、各NG条件の結果をまとめた ng を計算して変化を通知する。
+  // 【定義する名前】Movie, Movies
+  // ────────────────────────────────────────────────────────────
   var Movie = (function(_super) {
     var Movie = function(id, title) {
       _super.call(this)
@@ -32,13 +37,23 @@
       this.nicoadSelfAdNameMatch = false
       this.nicoadSelfAdSponsors = []
       this.nicoadSelfAdError = null
+      // 161: 自演広告の疑いを「NGにする」設定のとき、投稿者ID＝広告者IDならNG
+      this._selfAdNgEnabled = false
+      this.ngBySelfAd = false
+      // 161.1: 例外（必ず表示）で表示している理由。null なら例外に当たっていない
+      this.allowedBy = null
+      // 161.1: NGのルールに当たったが、例外または「効く画面」の外なので隠していない
+      this.ngSuppressed = null
+      this.allowRuleMatches = []
     }
     Movie.NO_ERROR = {type: 'NO_ERROR', message: 'no error'}
     Movie.prototype = createObject(_super.prototype, {
       _matchedNgTitle(upperCaseNgTitleSet) {
         var t = this.title.toUpperCase()
         for (var ng of upperCaseNgTitleSet) {
-          if (t.includes(ng)) return ng
+          // 161.1: 一致のしかた（完全一致・前方一致・正規表現・表記ゆれ）はルールごとの設定で
+          var test = typeof RuleMeta !== 'undefined' ? RuleMeta.matcher(null, 'ngTitles', ng) : null
+          if (test ? test(this.title) : t.includes(ng)) return ng
         }
         return ''
       },
@@ -107,6 +122,10 @@
       _updateAdvancedRule() {
         var matches = AdvancedNgRules.match(
           this, this._advancedRulesEnabled, this._advancedRulesJson, false)
+        // 161.1: 「当てはまったら必ず表示」の組み合わせは例外として分ける
+        var isAllow = function(m) { return typeof RuleMeta !== 'undefined' && RuleMeta.isAllowRule(null, m.id) }
+        this.allowRuleMatches = matches.filter(isAllow)
+        matches = matches.filter(function(m) { return !isAllow(m) })
         this.advancedRuleMatches = matches
         this.ngByAdvancedRule = matches.length > 0
       },
@@ -218,18 +237,57 @@
         this._updateAdvancedRule()
         this._updateNg()
       },
+      updateSelfAdMode(mode) {
+        this._selfAdNgEnabled = mode === 'ng'
+        this._updateNg()
+      },
       _updateNg() {
+        this.ngBySelfAd = Boolean(this._selfAdNgEnabled && this.nicoadSelfAdChecked && this.nicoadSelfAdIdMatch)
         var pre = this._ng
-        this._ng = this.ngId
+        var raw = this.ngId
           || Boolean(this.ngTitle)
           || this.contributor.ng
           || this.tags.some(function(t) { return t.ng })
           || this.ngByLockedTagCount
           || this.ngByAdvancedRule
+          || this.ngBySelfAd
+        // 161.1: 例外（必ず表示）と「効く画面」。NGかどうかの判定そのものに入れるので、
+        // 件数・補充・NG記憶もこれにそろう。
+        this.allowedBy = raw ? this._allowReason() : null
+        var outOfScope = false
+        if (raw && !this.allowedBy && typeof RuleMeta !== 'undefined' && typeof NgActions !== 'undefined' && RuleMeta.hasScoped(null)) {
+          outOfScope = !NgActions.reasonsOf(this).some(function(r) { return RuleMeta.appliesHere(null, r.key) })
+        }
+        this.ngSuppressed = this.allowedBy ? 'allow' : outOfScope ? 'screen' : null
+        this._ng = raw && !this.allowedBy && !outOfScope
         if (pre !== this._ng) this.emit('ngChanged', this._ng)
         this.emit('ngReasonsChanged')
       },
+      // 161.1: 例外（必ず表示）に当たっていれば、その説明
+      _allowReason() {
+        var config = this._metadataConfig
+        if (!config || !config.allowUserIds) return null
+        var c = this.contributor
+        if (c && c !== Contributor.NULL && c.id != null && c.id !== '') {
+          var store = c.type === 'channel' ? config.allowChannelIds : config.allowUserIds
+          var id = OwnerId.safe(c.id) ?? OwnerId.canonical(c.id)
+          if (id != null && store.set.has(id)) return {key:(c.type === 'channel' ? 'allowChannelIds:' : 'allowUserIds:') + OwnerId.canonical(c.id), label:(c.type === 'channel' ? 'チャンネル' : '投稿者') + '「' + (c.name || c.id) + '」は必ず表示'}
+        }
+        var allowTags = config.allowTags.set
+        if (allowTags.size) {
+          for (var t of this.tags) if (allowTags.has(String(t.name).toUpperCase())) return {key:'allowTags:' + String(t.name).toUpperCase(), label:'タグ「' + t.name + '」は必ず表示'}
+        }
+        if (this.allowRuleMatches.length) return {key:'rule:' + this.allowRuleMatches[0].id, label:(this.allowRuleMatches[0].name || '組み合わせ') + '（必ず表示）'}
+        return null
+      },
       addListenerToConfig(config) {
+        // 161.1: ルールごとの設定・例外が変わったら判定し直す
+        if (config.ruleMetaJson) config.ruleMetaJson.on('changed', () => {
+          this.updateNgTitle(config.ngTitles.set)
+          this._updateAdvancedRule()
+          this._updateNg()
+        })
+        for (const k of ['allowUserIds', 'allowChannelIds', 'allowTags']) if (config[k]) config[k].on('changed', () => this._updateNg())
         config.ngMovies.on('changed', this.updateNgId.bind(this))
         config.ngTitles.on('changed', this.updateNgTitle.bind(this))
         config.visitedMovies.on('changed', this.updateVisited.bind(this))
@@ -247,6 +305,7 @@
         }
         config.advancedNgRulesEnabled.on('changed', updateAdvancedRulesConfig)
         config.advancedNgRulesJson.on('changed', updateAdvancedRulesConfig)
+        if (config.selfAdMode) config.selfAdMode.on('changed', mode => this.updateSelfAdMode(mode))
       },
     })
     return Movie
@@ -276,6 +335,7 @@
           m.updateVisited(visitedIds)
           m.updateLockedTagCountConfig(lockedTagCountEnabled, lockedTagCountThreshold)
           m.updateAdvancedRulesConfig(advancedNgRulesEnabled, advancedNgRulesJson)
+          if (this.config.selfAdMode) m._selfAdNgEnabled = this.config.selfAdMode.value === 'ng'
           m.addListenerToConfig(this.config)
         }
       },

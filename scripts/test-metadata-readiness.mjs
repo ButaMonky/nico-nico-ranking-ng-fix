@@ -20,7 +20,7 @@ try {
  await page.evaluate(html=>{document.getElementById('results').innerHTML=html;},fixture);
  await page.evaluate(()=>{
   window.requests=[];window.aborts=0;
-  window.GM_getValue=(key,fallback)=>({autoFillEnabled:false,openNewWindow:false}[key]??fallback);
+  window.GM_getValue=(key,fallback)=>({legacyInfoPaneEnabled:true,autoFillEnabled:false,openNewWindow:false}[key]??fallback);
   window.GM_setValue=()=>{};
   window.GM_xmlhttpRequest=options=>{
    const id=options.url.split('/').pop();

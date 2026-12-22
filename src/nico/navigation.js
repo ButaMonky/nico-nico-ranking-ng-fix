@@ -1,10 +1,15 @@
+    // ────────────────────────────────────────────────────────────
+    // 【ファイル】src/nico/navigation.js
+    // 【役割】ページ内遷移（SPA）の検知。クリックを横取りせず、URLの変化を見てページごとの処理をやり直す。
+    // 【定義する名前】setupSpaNavigationGuard
+    // ────────────────────────────────────────────────────────────
     // Observe native routing without intercepting clicks or replacing the document.
     var setupSpaNavigationGuard = function() {
       if (window.__nrnSpaNavigationGuardInstalled) return
       window.__nrnSpaNavigationGuardInstalled = true
       var enabled = true, armed = false, lastHref = location.href
       var activeKey = '', displayedKey = '', suspended = false, timer = null, generation = 0
-      var previous = [], start = function() {}, stop = function() {}
+      var previous = [], refreshTimer = null, start = function() {}, stop = function() {}
       var selector = '[data-decoration-video-id][data-anchor-area="main"]:not([data-nrn-autofill="true"]), .itemTitle'
       var key = function(href) {
         var u = new URL(href, location.href)
@@ -45,6 +50,7 @@
         var href = location.href, nextKey = key(href)
         if (key(lastHref) === nextKey) { lastHref = href; return }
         lastHref = href
+        clearTimeout(refreshTimer); refreshTimer = null
         if (!armed) return
         if (!enabled) { generation++; clear(); stop(); previous = []; activeKey = ''; return }
         generation++
@@ -86,7 +92,16 @@
           }
           return
         }
-        if (key(location.href) === activeKey) { previous = cards(); return }
+        if (key(location.href) === activeKey) {
+          // 同じ画面のままの変化（NG処理・補充・本家の再描画）は頻繁に起きる。
+          // そのたびに全カードを数え直すと重いので、150msに1回へまとめる。
+          // 画面が変わったら、まとめ待ちは捨てる（新しい画面のカードで上書きしない）。
+          if (!refreshTimer) refreshTimer = setTimeout(function() {
+            refreshTimer = null
+            if (key(location.href) === activeKey) previous = cards()
+          }, 150)
+          return
+        }
         // Ignore the userscript's own teardown/status/detail mutations. Native
         // result replacement or text updates, including empty results, commit a route.
         var owned = '[id^="nrn-"], .nrn-movie-info-container, .nrn-movie-info-toggle, .nrn-action-pane, .nrn-description, .nrn-movie-title, [data-nrn-autofill="true"]'

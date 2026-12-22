@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/data/thumb-info-source.js
+  // 【役割】動画情報API getthumbinfo の取得とXML解析（タグとロック、投稿者、ジャンル、再生数など）。
+  // 【定義する名前】ThumbInfo
+  // ────────────────────────────────────────────────────────────
   var ThumbInfo = (function(_super) {
     const parseTags = tags => {
       return Array.from(tags, tag => {

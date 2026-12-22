@@ -1,3 +1,9 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/core/config.js
+  // 【役割】全設定の一覧と既定値。GM_getValue/GM_setValue に保存し、CSVでの読み書きも担当する。
+  // 【定義する名前】Config
+  // 【注意】新しい設定を足すときは、ここに store(...) を追加し sync() にも入れ、tests/core.test.mjs の既定値一覧も更新する。
+  // ────────────────────────────────────────────────────────────
   var Config = (function() {
     var ngMovieVisibleStore = function() {
       var value
@@ -118,6 +124,12 @@
       this.ngUserNames = arrayStore('ngUserNames', true)
       this.ngChannelIds = arrayStore('ngChannelIds')
       this.ngMovieVisible = ngMovieVisibleStore()
+      // 161: ヘッダーのメニューの「この分だけ見る」。保存しない一時的な値で、
+      // 隠れている理由のキー（NgActions.reasonsOf の key）を入れる。null で通常。
+      this.ngPeekReason = (function() {
+        var value
+        return new Store(function(_, d) { return value === undefined ? d : value }, function(_, v) { value = v }, 'ngPeekReason', null)
+      })()
       this.addToNgLockedTags = store('addToNgLockedTags', false);
       this.unknownContributorMovieVisible = store('unknownContributorMovieVisible', true);
       this.ngLockedTagCountEnabled = store('ngLockedTagCountEnabled', false);
@@ -169,6 +181,36 @@
       this.siteHealthNoticeEnabled = store('siteHealthNoticeEnabled', true);
       // BRUSH-074: one-condition NG rules the user paused ([{store, value, text}]).
       this.pausedNgEntriesJson = store('pausedNgEntriesJson', '[]');
+      // 161: 新しい画面の設定。
+      // カードの下の1行: auto（使っているNG条件に関係する数字）/ none / tags
+      this.cardInfoMode = store('cardInfoMode', 'auto');
+      // カードのNGボタン: hover / always / off
+      this.ngButtonMode = store('ngButtonMode', 'hover');
+      // 自演広告の疑い: off / mark / ng。null のときは従来の selfAdWarningEnabled から決める。
+      this.selfAdMode = store('selfAdMode', null);
+      // 画面ごとにNG・補充を使うか {ng:{ranking:false,...}, fill:{...}}。書かれていない画面は使う。
+      this.screenOverridesJson = store('screenOverridesJson', '{}');
+      // 「この検索ではNGを使わない」にした検索 [{key, label}]。
+      this.ngDisabledSearchesJson = store('ngDisabledSearchesJson', '[]');
+      // 最近追加したNG（取り消し用）[{store, value, text, at}]。新しい順に最大20件。
+      this.recentNgJson = store('recentNgJson', '[]');
+      // 初めてNGボタンの案内を出したか
+      this.ngButtonHintShown = store('ngButtonHintShown', false);
+      // 以前のカード下の「▼」と情報欄（NG理由・タグ一覧・投稿者・［+］ボタン）も使うか
+      this.legacyInfoPaneEnabled = store('legacyInfoPaneEnabled', false);
+      // 161.1: ルールごとの追加設定（効く画面・隠し方・期限・フォルダ・メモ・一致方法・例外）。ng/rule-meta.js
+      this.ruleMetaJson = store('ruleMetaJson', '{}');
+      // NGに当たった動画の隠し方（既定）: hide / reduce / blur / faded / mark
+      this.ngHideStyle = store('ngHideStyle', 'hide');
+      // 例外（必ず表示）: 他のNGに当たっても表示する投稿者・チャンネル・タグ
+      this.allowUserIds = arrayStore('allowUserIds');
+      this.allowChannelIds = arrayStore('allowChannelIds');
+      this.allowTags = arrayStore('allowTags', true);
+      // 検索ごとの設定 {検索の鍵: {target: 補充の目標件数}}
+      this.searchOverridesJson = store('searchOverridesJson', '{}');
+      // 自動バックアップ（直前の状態を5つまで）[{at, data}]
+      this.autoBackupsJson = store('autoBackupsJson', '[]');
+      if (typeof RuleMeta !== 'undefined') RuleMeta.bind(this);
     }
     Config.prototype.sync = function() {
       return Promise.all([
@@ -215,7 +257,36 @@
         this.ngVerdictCacheEnabled.sync(),
         this.siteHealthNoticeEnabled.sync(),
         this.pausedNgEntriesJson.sync(),
-      ])
+        this.cardInfoMode.sync(),
+        this.ngButtonMode.sync(),
+        this.selfAdMode.sync(),
+        this.screenOverridesJson.sync(),
+        this.ngDisabledSearchesJson.sync(),
+        this.recentNgJson.sync(),
+        this.ngButtonHintShown.sync(),
+        this.legacyInfoPaneEnabled.sync(),
+        this.ruleMetaJson.sync(),
+        this.ngHideStyle.sync(),
+        this.allowUserIds.sync(),
+        this.allowChannelIds.sync(),
+        this.allowTags.sync(),
+        this.searchOverridesJson.sync(),
+        this.autoBackupsJson.sync(),
+      ]).then(result => {
+        // 自演広告: 新しい3択と、既存の処理が見る selfAdWarningEnabled をそろえる。
+        if (!['off','mark','ng'].includes(this.selfAdMode.value)) {
+          this.selfAdMode._value = this.selfAdWarningEnabled.value ? 'mark' : 'off'
+        }
+        // 期限が過ぎたNGを外す
+        if (typeof RuleMeta !== 'undefined') { try { RuleMeta.expire(this) } catch (e) {} }
+        // 161.1: 設定が変わったら少し待って自動の控えを取る
+        if (typeof SettingsBackup !== 'undefined') { try { SettingsBackup.watch(this) } catch (e) {} }
+        if (!this._selfAdLinked) {
+          this._selfAdLinked = true
+          this.selfAdMode.on('changed', mode => { this.selfAdWarningEnabled.value = mode !== 'off' })
+        }
+        return result
+      })
     }
     Config.prototype.toCSV = async function(targetTypes) {
       await this.sync()

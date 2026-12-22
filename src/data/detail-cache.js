@@ -1,3 +1,8 @@
+    // ────────────────────────────────────────────────────────────
+    // 【ファイル】src/data/detail-cache.js
+    // 【役割】動画詳細のセッション内キャッシュ（同じタブ内のページ移動で再取得しない）。
+    // 【定義する名前】getNnrSessionDetailCache
+    // ────────────────────────────────────────────────────────────
     var getNnrSessionDetailCache = function(config) {
       var STORAGE_KEY = 'NicoNicoRankingNG:detailCache:v2'
       if (window.__nrnSessionDetailCacheService?.schema === 3) {

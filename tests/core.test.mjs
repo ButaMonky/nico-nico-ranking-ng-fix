@@ -32,16 +32,17 @@ for (const [index, path] of paths.entries()) {
       autoFillDetailBatchMax:48,spaNavigationFix:true,autoFillPagerMode:'compactSkip',
       sessionDetailCacheEnabled:false,statusAnimationEnabled:true,developerDiagnosticMode:'light',
       pagerPreviewCount:2,sessionDetailCacheTtlMinutes:360,sessionDetailCacheMaxEntries:1500,
-      ...(index?{ngVerdictCacheEnabled:true,siteHealthNoticeEnabled:true,pausedNgEntriesJson:'[]'}:{})};
+      ...(index?{ngVerdictCacheEnabled:true,siteHealthNoticeEnabled:true,pausedNgEntriesJson:'[]',
+        cardInfoMode:'auto',ngButtonMode:'hover',selfAdMode:null,screenOverridesJson:'{}',ngDisabledSearchesJson:'[]',recentNgJson:'[]',ngButtonHintShown:false,legacyInfoPaneEnabled:false,ruleMetaJson:'{}',ngHideStyle:'hide',allowUserIds:'[]',allowChannelIds:'[]',allowTags:'[]',searchOverridesJson:'{}',autoBackupsJson:'[]'}:{})};
     const reads=[], writes=[];
     const config=new Config((k,d)=>{reads.push([k,d]);return d;},(k,v)=>writes.push([k,v]));
-    assert.deepEqual(Object.keys(config).sort(),[...Object.keys(defaults),'ngMovieVisible'].sort());
+    assert.deepEqual(Object.keys(config).sort(),[...Object.keys(defaults),'ngMovieVisible',...(index?['ngPeekReason']:[])].sort());
     for(const [key,value] of Object.entries(defaults)) {
       assert.equal(config[key].key,key);
       if ('defaultValue' in config[key]) assert.equal(config[key].value,value);
       else assert.deepEqual(plain(config[key].array),[]);
     }
-    assert.deepEqual(Object.keys(defaults).filter(k=>config[k].caseInsensitive),['ngTitles','ngTags','ngLockedTags','ngUserNames']);
+    assert.deepEqual(Object.keys(defaults).filter(k=>config[k].caseInsensitive),['ngTitles','ngTags','ngLockedTags','ngUserNames',...(index?['allowTags']:[])]);
     config.ngMovieVisible.value=true;
     await config.sync();
     assert.deepEqual(reads,Object.entries(defaults));
@@ -127,10 +128,29 @@ for (const [index, path] of paths.entries()) {
     await assert.rejects(store.addAsync(1),/read failed/);
     assert.deepEqual(await Promise.all([store.addAsync('2'),store.addAsync(3),store.removeAsync([2])]),[true,true,true]);
     assert.equal(saved,'[3]');
-    assert.equal(writes.length,6); // v14.1 writes both in mutation and async wrapper.
+    // v14.1 wrote twice per change (inside add/remove and again in the async wrapper);
+    // the generated version writes each change once.
+    assert.equal(writes.length,label === 'v14.1' ? 6 : 3);
     assert.deepEqual(plain(await store.verifyPersisted('3')),{present:true,storedCount:1,storedValueType:'number'});
     const invalid=new ArrayStore(async()=>'{',()=>{},'ngMovies');
     await assert.rejects(invalid.sync());
+  });
+  if (index) test('generated: ArrayStore reuses its set until the contents change', async () => {
+    const {ArrayStore} = await load(path);
+    let saved='["A","b"]'; const writes=[];
+    const store=new ArrayStore(async()=>saved,(key,value)=>{saved=value;writes.push(value);},'ngTags',true);
+    await store.sync();
+    const first=store.set;
+    assert.equal(store.set,first,'same object while unchanged');
+    assert.deepEqual(plain([...first]),['A','B']);
+    store.add('c'); assert.notEqual(store.set,first); assert.ok(store.set.has('C'));
+    const afterAdd=store.set; store.add('C'); assert.equal(store.set,afterAdd,'duplicate add changes nothing');
+    store.remove(['a']); assert.equal(store.set.has('A'),false);
+    store.addAll(['d']); assert.ok(store.set.has('D')); assert.deepEqual(plain(store.array),['B','C','d']); // addAll keeps the raw value (v14.1); the set compares it in upper case
+    saved='["z"]'; await store.sync(); assert.deepEqual(plain([...store.set]),['Z']);
+    store.clear(); assert.equal(store.set.size,0); assert.deepEqual(plain(store.array),[]);
+    writes.length=0; await store.addAsync('y'); await store.addAsync('y');
+    assert.equal(writes.length,1,'one write per real change, none for a duplicate');
   });
   test(`${label}: Config CSV round trip retains seven types, quoting and numeric IDs`, async () => {
     const {Config}=await load(path);

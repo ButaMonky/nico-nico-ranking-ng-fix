@@ -1,3 +1,9 @@
+    // ────────────────────────────────────────────────────────────
+    // 【ファイル】src/autofill/legacy-controller.js
+    // 【役割】自動継ぎ足しの本体の始まり。setupAutoFill(model, page, controller) はこのファイルで始まり initialize.js で閉じる1つの関数で、autofill/ の各ファイルはその中身を分割したもの（共通の変数を直接共有する）。ここには状態変数・件数の数え方・はみ出したカードの調整などがある。
+    // 【定義する名前】SelfAdSessionCache, setupAutoFill
+    // 【注意】autofill/ のファイルは単体では動かない。変数の定義場所は主にこのファイル。
+    // ────────────────────────────────────────────────────────────
     // BRUSH-031: reuse only successful advertiser lists across SPA routes.
     // Failures never enter this cache; [] is a successful known-empty result.
     var SelfAdSessionCache = (function() {
@@ -245,7 +251,6 @@
         var uploaderId = contributor && contributor.type === 'user'
           ? Number(contributor.id) : null
         var uploaderName = contributor ? String(contributor.name || '') : ''
-        var uploaderNameNorm = normalizeAdName(uploaderName)
         var result = {
           checked:false, idMatch:false, nameMatch:false, sponsors:[],
           uploaderId:Number.isFinite(uploaderId) ? uploaderId : null,
@@ -318,6 +323,8 @@
         var roots = findDomRootsForMovieId(movie.id)
         var badges = 0
         var details = 0
+        // 161: 印は ui/card-badges.js がサムネイル左下に1つだけ出す（以前は3か所に出していた）。
+        if (typeof CardBadges !== 'undefined') return {roots:roots.length, badges:roots.length, details:0}
 
         roots.forEach(function(rootElem) {
           // 詳細欄は存在すれば説明を追加。MovieRoot参照に依存しない。
@@ -631,11 +638,17 @@
       var isRankingRoute = function() { return typeof location !== 'undefined' && /^\/ranking(\/|$)/.test(String(location.pathname || '')) }
       var autoFillActive = function() {
         return Boolean(model.config.autoFillEnabled.value) && !isRankingRoute()
+          && (typeof ScreenScope === 'undefined' || ScreenScope.fillEnabled(model.config))
       }
       var disabledPhaseText = function() {
-        return isRankingRoute() ? 'ランキングでは補充なし' : '自動継ぎ足しOFF'
+        if (isRankingRoute()) return 'ランキングでは補充なし'
+        if (typeof ScreenScope !== 'undefined' && model.config.autoFillEnabled.value && !ScreenScope.fillEnabled(model.config)) return 'この画面では補充しない設定'
+        return '自動継ぎ足しOFF'
       }
       var targetCount = function() {
+        // 161.1: 検索ごとの補充数があればそちらを使う
+        var own = typeof ScreenScope !== 'undefined' ? ScreenScope.targetFor(model.config) : null
+        if (own) return own
         var n = Number(model.config.autoFillTargetCount.value)
         return Number.isFinite(n) && n > 0 ? Math.floor(n) : 36
       }
@@ -777,6 +790,8 @@
         return page.movieRoots.filter(function(r) {
           return r.elem && r.elem.isConnected
               && r.elem.dataset.nrnAutofill !== 'true'
+              // Sidebar cards (関連ショート) get NG checks but are not search results.
+              && (r.elem.dataset.anchorArea || 'main') === 'main'
               && r.movieId
         })
       }
@@ -956,22 +971,6 @@
         return search
       }
 
-      var logAdvancedRuleTrace = function(movie, label) {
-        if (!model.config.developerMode.value
-            || !model.config.advancedNgRulesEnabled.value
-            || !movie) return
-        var matched = AdvancedNgRules.match(
-          movie, true, model.config.advancedNgRulesJson.value, true)
-        if (!matched.length) return
-        console.groupCollapsed(LOG + ' 論理NG判定トレース: ' + (label || movie.id))
-        console.log({id:movie.id, title:movie.title})
-        matched.forEach(function(rule) {
-          console.log('MATCH:', rule.name)
-          if (rule.trace) console.table(rule.trace)
-        })
-        console.groupEnd()
-      }
-
       var logRuntimeSettings = function() {
         var search = currentSearchDescriptorForLog()
         var settings = {
@@ -1089,26 +1088,28 @@
         badge.style.display = ''
         var elapsed = (finishedAt || performance.now()) - runStartedAt
 
-        if (mode === 'compact') {
-          badge.textContent = [
-            phaseText(),
-            isRankingRoute()
-              ? (initialized ? visibleTotalCount() + '件表示' : '判定中')
-              : initialized
-              ? visibleTotalCount() + ' / ' + targetCount() + '件'
-              : '判定中 / ' + targetCount() + '件',
-            phaseDetail || '',
-            !useSnapshot && fetchedPageNumbers.size
-              ? '検索 ' + searchedPhysicalPageCount() + 'ページ分'
-              : '',
-            knownLastPage != null && currentPageNumber() >= knownLastPage
-              ? '最終ページ ' + knownLastPage
-              : '',
-            '経過 ' + elapsedText(elapsed)
-          ].filter(Boolean).join('\n')
-          badge.title = '設定で詳細表示に変更できます。ダブルクリックで診断情報をConsoleへ出力。'
+        // 161: 「1行」は丸い1行表示。押すと詳しい表示に切り替わり、終わると5秒で消える。
+        if (mode === 'compact' && !badge._nrnExpanded) {
+          var done = initialized && !fetching && ['completed','stopped','disabled','error'].includes(phase)
+          var visibleNow = initialized ? visibleTotalCount() : null
+          var line
+          if (isRankingRoute()) line = (initialized ? 'NG ' + originalNgCount() + '件' : 'NGを判定中') + ' · ランキングでは補充なし'
+          else if (phase === 'disabled') line = (typeof disabledPhaseText === 'function' ? disabledPhaseText() : '自動継ぎ足しOFF')
+          else if (phase === 'error') line = '補充を止めました（エラー）'
+          else if (!done) line = '補充中 ' + (visibleNow == null ? '…' : visibleNow) + ' / ' + targetCount() + '件'
+          else if (gaveUp) line = '最後のページまで読みました ' + visibleNow + '件'
+          else line = '補充完了 ' + visibleNow + '件'
+          badge.dataset.nrnPill = 'true'
+          line = (done ? '✓ ' : '') + line
+          if (badge.textContent !== line) badge.textContent = line
+          badge.title = '押すと詳しく（もう一度押すと戻ります）'
+          clearTimeout(badge._nrnHideTimer)
+          if (done) badge._nrnHideTimer = setTimeout(function() { if (!badge._nrnExpanded) badge.hidden = true }, 5000)
+          else badge.hidden = false
           return
         }
+        badge.hidden = false
+        delete badge.dataset.nrnPill
 
         var lines = [
           'Nico Nico Ranking NG / AutoFill ' + NRN_VERSION,
@@ -1225,6 +1226,13 @@
           detailCacheHits:cacheHits,detailCacheMisses:cacheMisses,detailCacheRestores:cacheRestores,detailCacheRestoreFailures:cacheRestoreFailures}
       })
       listen(badge, 'dblclick', function() { Diagnostics.publish('manual') })
+      // 161: 1行表示を押すと詳しく／もう一度押すと戻る（詳しい表示の中の文字はドラッグでコピーできる）
+      listen(badge, 'click', function() {
+        if (model.config.statusPanelMode.value !== 'compact') return
+        if (badge._nrnExpanded && String(page.doc.getSelection?.() || '')) return
+        badge._nrnExpanded = !badge._nrnExpanded
+        updateStatus()
+      })
 
       // -------------------- waiting helpers --------------------
       var waitForPaint = function() {

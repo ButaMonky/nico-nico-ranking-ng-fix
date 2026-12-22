@@ -1,3 +1,7 @@
+      // ────────────────────────────────────────────────────────────
+      // 【ファイル】src/autofill/candidate-evaluator.js
+      // 【役割】（setupAutoFill の続き）候補をカードにして詳細を取得し、NGかどうかを判定する。詳細キャッシュの保存と復元、自社広告の扱い。
+      // ────────────────────────────────────────────────────────────
 
       // -------------------- AdService --------------------
       var decorateAds = function(roots, reason) {
@@ -237,11 +241,14 @@
         var itemById = new Map()
 
         var batchTiles = page._createInjectedTiles(items)
+        // この回の新しいカードは setup() まで page.movieRoots に入らないので、
+        // 既存の追加カード（並び順つき）は1回だけ数えればよい。
+        var existingInjected = connectedInjectedRoots()
         var parsedResults = items.map(function(item, itemIndex) {
           var tile = batchTiles[itemIndex]
           var ordinal = candidateFilter.order(item)
           tile.dataset.nrnCandidateOrder = String(ordinal)
-          var later = connectedInjectedRoots().find(function(root) {
+          var later = existingInjected.find(function(root) {
             return root.elem.parentNode === tile.parentNode && injectedOrder(root) > ordinal
           })
           if (later) tile.parentNode.insertBefore(tile,later.elem)

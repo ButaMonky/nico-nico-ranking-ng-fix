@@ -1,3 +1,9 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/nico/page-adapter.js
+  // 【役割】ニコニコのページとスクリプトをつなぐ土台。動画カード（MovieRoot）の検出、NGボタン・情報表示の追加、設定バーの設置、カードの非表示。各ページ種別はこれを継承する。
+  // 【定義する名前】NicoPage（MovieRoot, MovieTitle, ActionPane など）
+  // 【注意】ニコニコのHTML構造が変わったときに直す中心はここと list-page.js / search-page.js。
+  // ────────────────────────────────────────────────────────────
   var NicoPage = (function() {
     var TOGGLE_OPEN_TEXT = '▼'
     var TOGGLE_CLOSE_TEXT = '▲'
@@ -89,10 +95,10 @@
         result.dataset.ngTitle = ''
         return result
       }
-      var createPane = function(doc) {
+      var createPane = function(doc, ...children) {
         var result = doc.createElement('div')
         result.className = 'nrn-action-pane'
-        for (var c of Array.from(arguments).slice(1)) result.appendChild(c)
+        for (var c of children) result.appendChild(c)
         return result
       }
       var ActionPane = function(doc, movie) {
@@ -246,7 +252,7 @@
         get _label() {
           throw new Error('must be implemented')
         },
-        _setNgButton() {
+        _setNgButton(_elem) {
           throw new Error('must be implemented')
         },
         _bindToContributor() {
@@ -621,6 +627,7 @@
         set id(id) {
           for (var a of this._movieAnchors) a.dataset.nrnMovieId = id
         },
+        /** カード内のタイトル要素を返す（継承先で実装）。 @returns {HTMLElement} */
         get titleElem() {
           throw new Error('must be implemented')
         },
@@ -654,18 +661,27 @@
         get viewMode() {
           if (this.elem.classList.contains('nrn-reduce')) return 'reduce'
           if (this.elem.classList.contains('nrn-hide')) return 'hide'
+          if (this.elem.classList.contains('nrn-ng-blur')) return 'ngBlur'
+          if (this.elem.classList.contains('nrn-ng-faded')) return 'ngFaded'
+          if (this.elem.classList.contains('nrn-ng-mark')) return 'ngMark'
           return 'doNothing'
         },
         set viewMode(viewMode) {
           if (this._reduced) this._unreduce()
           else if (this._hidden) this._show()
+          // 161.1: NGの隠し方（ぼかし・薄く・印だけ）。見た目は ui/card-badges.js
+          this.elem.classList.remove('nrn-ng-blur', 'nrn-ng-faded', 'nrn-ng-mark')
           switch (viewMode) {
             case 'reduce': this._reduce(); break
             case 'hide': this._hide(); break
+            case 'ngBlur': this.elem.classList.add('nrn-ng-blur'); break
+            case 'ngFaded': this.elem.classList.add('nrn-ng-faded'); break
+            case 'ngMark': this.elem.classList.add('nrn-ng-mark'); break
             case 'doNothing': break
             default: throw new Error(viewMode)
           }
         },
+        /** 各ページ種別で動画リンクを探すセレクタの一覧を返す（継承先で実装）。 @returns {string[]} */
         get _movieAnchorSelectors() {
           throw new Error('must be implemented')
         },
@@ -1056,7 +1072,7 @@
         },
         unbind() {
           this._disposed = true
-          this._disposeEnhancements?.()
+          this._disposeEnhancements?.(); this._disposeBadges?.(); this._disposeCardNg?.()
           this.movieInfo.unbind()
           this._stopMovieInfoReserve()
           this.description.unbind()
@@ -1145,7 +1161,8 @@
         },
         set ngMovieVisible(visible) {
           this._ngMovieVisibleCheckbox.checked = visible
-          this.headerElem.querySelector('input').checked = visible
+          var headerInput = this.headerElem && this.headerElem.querySelector('input')
+          if (headerInput) headerInput.checked = visible
         },
         // BRUSH-066: number of NG videos on this page (hidden unless shown).
         // excluded: AutoFill candidates dropped as NG before becoming cards.
@@ -1168,7 +1185,8 @@
           config.visitedMovieViewMode.on('changed', set(this, 'visitedMovieViewMode'))
           config.visibleContributorType.on('changed', set(this, 'visibleContributorType'))
           config.ngMovieVisible.on('changed', set(this, 'ngMovieVisible'))
-          this.headerElem.querySelector('input').addEventListener('change', function(ev) {
+          var headerInput = this.headerElem && this.headerElem.querySelector('input')
+          if (headerInput) headerInput.addEventListener('change', function(ev) {
             config.ngMovieVisible.value = ev.target.checked
           })
           return this
@@ -1212,6 +1230,8 @@
         for (const node of this._dialogNodes || []) node.remove()
         this.doc.getElementById('nrn-config-bar')?.remove()
         this.doc.getElementById('nrn-header-ng-toggle')?.remove()
+        this._headerMenu?.dispose(); this._headerMenu = null
+        this._cardNgKeys?.(); this._cardNgKeys = null
         this.doc.getElementById('nrn-status-badge')?.remove()
       },
       createConfigBar() {
@@ -1221,6 +1241,7 @@
       createMovieRoot() {
         throw new Error('must be implemented')
       },
+      /** 設定バーを入れる要素を返す（継承先で実装）。 @returns {Element|null} */
       get _configBarContainer() {
         throw new Error('must be implemented')
       },
@@ -1249,7 +1270,8 @@
         return this._toggleToMovieRoot.get(toggle)
       },
       _configDialogLoaded() {},
-      showConfigDialog(config) {
+      // section: 開いたときに表示する設定のページ（'rules' など）。省略でホーム。
+      showConfigDialog(config, section) {
         var back = this.doc.createElement('div')
         back.style.backgroundColor = 'black'
         back.style.opacity = '0.58'
@@ -1277,6 +1299,7 @@
           f.contentDocument.documentElement.dataset.nrnTheme = themeResult.resolved
           const openInTab = typeof GM_openInTab === 'undefined'
                             ? GM.openInTab : GM_openInTab
+          if (section) try { f.contentWindow.nrnSettingsShow?.(section) } catch (e) {}
           new ConfigDialog(config, f.contentDocument, openInTab)
             .on('closed', function() {
               if (f.isConnected) f.remove()

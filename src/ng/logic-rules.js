@@ -1,3 +1,9 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/ng/logic-rules.js
+  // 【役割】組み合わせNG（AND/OR/NOT）の評価エンジン。条件の項目（タイトル・タグ・ロック数・ジャンル・見ている画面など）の定義、比較、未確定（null）を含む3値評価。
+  // 【定義する名前】AdvancedNgRules（FIELD_META, GENRES, PAGE_KINDS, pageContext など）
+  // 【注意】条件の項目を足すときは FIELD_META と fieldValue に追加し、metadata-readiness.js の ruleFields と UI（rule-editor.js / settings-dialog.js）も更新する。
+  // ────────────────────────────────────────────────────────────
   var AdvancedNgRules = (function() {
     // v12 recursive expression format:
     // group     = {kind:'group', op:'AND'|'OR', not:false, children:[...]}

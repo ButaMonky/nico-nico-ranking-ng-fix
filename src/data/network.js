@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/data/network.js
+  // 【役割】通信の共通処理。同時接続数の上限、同じURLの重複リクエストの共有、タイムアウトと中断（AbortSignal）。
+  // 【定義する名前】Network
+  // ────────────────────────────────────────────────────────────
   var Network = (function() {
     // BRUSH-019 request broker: one queue per request family.
     //   key          callers sharing a key share one request (dedupe) while it

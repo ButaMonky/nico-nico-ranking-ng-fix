@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/preview/preview-audio.js
+  // 【役割】ホバープレビューの音量・ミュート状態（本家と同じくページ内だけで保持）。
+  // 【定義する名前】PreviewAudio
+  // ────────────────────────────────────────────────────────────
   // The official PreviewVideoStore keeps isMuted in memory. Its public preview
   // button is the only write bridge; never inspect React or change native media.
   var PreviewAudio = (function() {

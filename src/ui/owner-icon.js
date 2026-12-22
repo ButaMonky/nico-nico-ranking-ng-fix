@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/ui/owner-icon.js
+  // 【役割】投稿者アイコンの候補を優先順に選ぶ。
+  // 【定義する名前】OwnerIcon
+  // ────────────────────────────────────────────────────────────
 
   // BRUSH-012B: owner icon candidates in one priority order. An icon is only
   // a display candidate: a 404, a blank image or a successful CDN load says

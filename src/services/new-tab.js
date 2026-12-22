@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/services/new-tab.js
+  // 【役割】動画リンクを新しいタブで開く設定の適用。
+  // 【定義する名前】NewTabService
+  // ────────────────────────────────────────────────────────────
   var NewTabService = (function() {
     var installed = false
     var config = null

@@ -43,23 +43,20 @@ try {
       pageFetches,
       badge: document.getElementById('nrn-status-badge')?.textContent || '',
     }));
-    // BRUSH-066: settings bar lives in the sticky web header; NG count beside the checkbox.
-    // BRUSH-067: full bar stays in the content area; only the NG toggle is
-    // duplicated into the header slot. Both show the count and stay in sync.
+    // 161: the settings bar is gone; the header has one "NG ○件 ▾" button right after
+    // the search block. Its menu switches "隠した動画をすべて表示".
     const bar = await page.evaluate(async () => {
-      // BRUSH-073: placed right after the search block, not in the far-right slot.
-      const toggle = document.getElementById('nrn-header-ng-toggle');
-      const header = toggle && toggle.parentElement.matches('header') && toggle.previousElementSibling?.querySelector('form[role="search"]') ? toggle : null;
-      const before = {barInHeader: !!document.querySelector('header #nrn-config-bar'), headerToggle: !!header,
-        counts: [document.getElementById('nrn-ng-hidden-count')?.textContent, header?.querySelector('.nrn-ng-hidden-count')?.textContent]};
-      header.querySelector('input').click();
+      const button = document.getElementById('nrn-header-ng-menu');
+      const header = button && button.parentElement.matches('header') && button.previousElementSibling?.querySelector('form[role="search"]') ? button : null;
+      const before = {barShown: !!document.querySelector('#nrn-config-bar'), headerButton: !!header, label: header?.textContent.replace(/\s+/g, '')};
+      header.click();
       await new Promise(r => setTimeout(r, 50));
-      return {...before, synced: document.getElementById('nrn-ng-movie-visible-checkbox').checked && header.querySelector('input').checked,
-        shownNg: document.querySelectorAll('.nrn-is-ng:not(.nrn-hide)').length};
+      [...document.querySelectorAll('.nrn-ui-switchrow')].find(row => row.textContent.includes('隠した動画をすべて表示')).querySelector('input').click();
+      await new Promise(r => setTimeout(r, 50));
+      return {...before, shown: window.testModel ? window.testModel.config.ngMovieVisible.value : true, shownNg: document.querySelectorAll('.nrn-is-ng:not(.nrn-hide)').length};
     });
-    assert.deepEqual(bar, {barInHeader:false, headerToggle:true, counts:['（2件）','（2件）'], synced:true, shownNg:2}, path + ': header NG toggle');
-    await page.evaluate(() => document.querySelector('#nrn-header-ng-toggle input').click());
-    await page.waitForTimeout(50);
+    assert.deepEqual({...bar, shown:true}, {barShown:false, headerButton:true, label:'NG2件', shown:true, shownNg:2}, path + ': header NG menu');
+    await page.keyboard.press('Escape');
     assert.equal(budget.overflow, 0, path + ': target count must not hide native cards');
     assert.equal(budget.injected, 0, path); assert.equal(budget.pageFetches, 0, path);
     assert.match(budget.badge, /ランキングでは補充なし/, path);

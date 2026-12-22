@@ -1,3 +1,7 @@
+// ────────────────────────────────────────────────────────────
+// 【ファイル】src/data/card-action-data.js
+// 【役割】追加カードのメニュー操作（あとで見る・マイリストなど）の通信。
+// ────────────────────────────────────────────────────────────
 // Protocol verified offline from the saved official Web assets (2026-09-20):
 // root-rHgqTPAd.js, enum-CL_Gp8xK.js and dist-CweCUift.js.
 // One ordinary browser request per action, no mutation retries. The caller owns

@@ -27,7 +27,7 @@ try {
   const parse=p.parse;p.parse=function(...a){stats.parse++;return parse.apply(this,a)};
   p._onAutoFillRootsChanged=()=>stats.roots++;p._refreshPagerAnnotations=()=>stats.pager++;
   for(const r of p.parse())r.rootElem.classList.add('nrn-parsed');
-  window.bar={elem:Object.assign(document.createElement('div'),{id:'nrn-config-bar-test'})};p.addConfigBar(bar);
+  window.bar={elem:Object.assign(document.createElement('div'),{id:'nrn-config-bar-test'}),headerElem:Object.assign(document.createElement('button'),{id:'nrn-header-ng-menu'})};p.addConfigBar(bar);
   window.host=document.querySelector('[data-decoration-video-id]').parentElement;
   window.cloneCard=id=>{const c=template.cloneNode(true);const old=c.getAttribute('data-decoration-video-id');
    c.setAttribute('data-decoration-video-id',id);for(const n of [c,...c.querySelectorAll('*')]){for(const cls of [...n.classList])if(cls.startsWith('nrn-'))n.classList.remove(cls)}
@@ -82,11 +82,11 @@ try {
  await page.evaluate(()=>{const n=document.createElement('nav');n.setAttribute('data-scope','pagination');n.innerHTML='<a data-part="item" href="?page=2">2</a>';document.getElementById('pager').replaceWith(n)});
  await settle();s=await snap();
  check('pagination refresh',()=>assert.ok(s.pager>base.pager));
- // Removed config bar is restored.
- await page.evaluate(()=>bar.elem.remove());
+ // 161: the settings bar itself is no longer shown; the header NG button is restored when removed.
+ await page.evaluate(()=>bar.headerElem.remove());
  await settle();
- const barBack=await page.evaluate(()=>bar.elem.isConnected);
- check('config bar restored',()=>assert.equal(barBack,true));
+ const barBack=await page.evaluate(()=>bar.headerElem.isConnected && !bar.elem.isConnected);
+ check('header NG button restored, bar not shown',()=>assert.equal(barBack,true));
  // Native list/tile switch on the results host still reaches the layout sync (via parse).
  base=await snap();
  await page.evaluate(()=>{host.className=host.className.includes('d_grid')?'d_flex flex-d_column gap_x3':'d_grid'});

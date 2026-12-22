@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/data/owner-name-source.js
+  // 【役割】投稿者名が取れないときの補助取得（nicoad の情報など）。
+  // 【定義する名前】OwnerNameSource
+  // ────────────────────────────────────────────────────────────
   // The nicoad content endpoint can retain an account name after other sources
   // stop returning it. Its numeric ownerId alone does not establish owner type.
   var OwnerNameSource = (function() {

@@ -1,3 +1,7 @@
+      // ────────────────────────────────────────────────────────────
+      // 【ファイル】src/autofill/run-loop.js
+      // 【役割】（setupAutoFill の続き）継ぎ足しの繰り返し処理。目標件数に届くか最終ページまで取得を続ける。
+      // ────────────────────────────────────────────────────────────
 
       // -------------------- main controller --------------------
       var maybeFetchMore = async function() {
@@ -46,13 +50,13 @@
             target: targetCount()
           })
           console.log(LOG, '実行パフォーマンス総括:', {
-            elapsedMs:Math.round(performance.now() - startedAt),
+            elapsedMs:Math.round(performance.now() - runStartedAt),
             initial:window.__nrnInitialPerformance || null,
             fetchedPages:[...fetchedPageNumbers].sort(function(a,b){return a-b}),
             fetchedItems:totalFetchedItems,
             detailChecked:totalDetailChecked,
-            cacheHits:detailCacheStats.hits,
-            cacheMisses:detailCacheStats.misses,
+            cacheHits:cacheHits,
+            cacheMisses:cacheMisses,
             newTabMutation:window.__nrnNewTabAudit || null,
             selfAdRuleRequired:selfAdRuleRequired(),
             selfAdWarningEnabled:model.config.selfAdWarningEnabled.value

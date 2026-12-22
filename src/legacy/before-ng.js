@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/legacy/before-ng.js
+  // 【役割】タグと投稿者のモデル。NGタグ・NG投稿者に当たるかを判定し、変わると 'ngChanged' を通知する。
+  // 【定義する名前】Tag, Contributor（Contributor.NULL は投稿者不明）
+  // ────────────────────────────────────────────────────────────
   var Tag = (function(_super) {
     var Tag = function(thumbInfoTabObj) {
       _super.call(this);
@@ -44,17 +49,24 @@
       },
       updateNgId(ngIdSet) {
         var pre = this.ngId
-        var normalizedId = Math.trunc(Number(this.id))
+        // 保存側は安全な範囲のIDを数値、それより大きいIDを10進の文字列で持つ
+        // （ArrayStore._normalizeValue）。ここも同じ規則で丸めずに照合する。
+        // 原作者版の Math.trunc(Number(id)) は桁の大きいIDで別のIDに化けうる。
+        var safeId = OwnerId.safe(this.id)
+        var digits = OwnerId.canonical(this.id)
         this.ngId = ngIdSet.has(this.id)
-          || (Number.isFinite(normalizedId) && ngIdSet.has(normalizedId))
-          || ngIdSet.has(String(this.id))
+          || (safeId !== null && ngIdSet.has(safeId))
+          || (digits !== null && ngIdSet.has(digits))
         if (pre !== this.ngId) this.emit('ngIdChanged', this.ngId)
         this._updateNg()
       },
       _getNewNgName(upperCaseNgNameSet) {
         var n = this.name.toUpperCase()
-        for (var ngName of upperCaseNgNameSet)
-          if (n.includes(ngName)) return ngName
+        for (var ngName of upperCaseNgNameSet) {
+          // 161.1: 一致のしかたはルールごとの設定で（設定が無ければ従来の「含む」）
+          var test = typeof RuleMeta !== 'undefined' ? RuleMeta.matcher(null, 'ngUserNames', ngName) : null
+          if (test ? test(this.name) : n.includes(ngName)) return ngName
+        }
         return ''
       },
       updateNgName(upperCaseNgNameSet) {
@@ -84,6 +96,7 @@
         Contributor.prototype.bindToConfig.call(this, config)
         this.updateNgName(config.ngUserNames.set)
         config.ngUserNames.on('changed', this.updateNgName.bind(this))
+        if (config.ruleMetaJson) config.ruleMetaJson.on('changed', () => this.updateNgName(config.ngUserNames.set))
       },
     })
 

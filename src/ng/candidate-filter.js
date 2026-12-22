@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/ng/candidate-filter.js
+  // 【役割】自動継ぎ足しの候補を、カードを作る前に安く判定する（記憶済みID・NG動画ID・NGタイトルなど）。除外した候補は保留して、設定変更で戻したり「NG動画を表示」で出したりできる。
+  // 【定義する名前】CandidateFilter
+  // ────────────────────────────────────────────────────────────
   // Pre-DOM decisions may use only fields that a later detail cannot replace,
   // plus the user-enabled verdict cache (BRUSH-060), which trades that
   // guarantee for speed and is bounded by TTL and reason validity.

@@ -31,7 +31,7 @@ try {
     ad.href = '/watch/sm90001001'; ad.style.width = '420px';
     window.requests = []; window.opened = [];
     window.GM_openInTab = url => { opened.push(url); };
-    window.GM_getValue = (key, fallback) => ({autoFillEnabled:false, autoFillTargetCount:1,
+    window.GM_getValue = (key, fallback) => ({legacyInfoPaneEnabled:true, autoFillEnabled:false, autoFillTargetCount:1,
       selfAdWarningEnabled:false, openNewWindow:true, ngTitles:JSON.stringify(['運ゲー']), ngUserNames:JSON.stringify(['fixture']), ngTags:JSON.stringify(['blocked']), ngLockedTagCountEnabled:true, ngLockedTagCountThreshold:1}[key] ?? fallback);
     window.GM_setValue = () => {};
     window.GM_xmlhttpRequest = options => {
@@ -56,8 +56,9 @@ try {
   await page.waitForTimeout(120);
   assert.equal(await page.locator('#ad .nrn-movie-info-container').isVisible(),true);
   assert.equal(await adToggle.evaluate(el => {const r=el.getBoundingClientRect();return [[2,2],[r.width-2,r.height-2],[r.width/2,r.height/2]].every(([x,y])=>document.elementFromPoint(r.x+x,r.y+y)===el);}), true, 'whole expanded hit area usable');
-  assert.equal(await page.locator('#ad .nrn-is-ng').evaluate(el => getComputedStyle(el).outlineStyle), 'dashed');
-  assert.ok((await page.locator('#ad .nrn-ng-reasons').textContent()).includes('タグ：blocked'));
+  // 161: the dashed outline and the reasons line are replaced by a reason mark on the thumbnail.
+  assert.equal(await page.locator('#ad .nrn-is-ng').evaluate(el => getComputedStyle(el).outlineStyle), 'none');
+  assert.ok((await page.locator('#ad .nrn-cb-reason').getAttribute('title')).includes('タグ「blocked」'));
   assert.equal(await page.locator('#ad .nrn-reason-tag').textContent(), 'blocked');
   assert.equal(await page.locator('#ad mark.nrn-lock-count').count(), 1);
   assert.equal(await page.locator('#ad .nrn-owner-name mark').textContent(), 'fixture');

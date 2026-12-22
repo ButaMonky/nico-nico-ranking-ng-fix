@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/diagnostics/logger.js
+  // 【役割】匿名診断ログ。個人情報を含めず、件数と種類だけを記録する（引数の本文は保存しない）。
+  // 【定義する名前】Diagnostics
+  // ────────────────────────────────────────────────────────────
   var Diagnostics = (function() {
     const version = typeof NRN_VERSION === 'string' ? NRN_VERSION : 'unknown'
     const native = typeof nrnNativeConsole === 'object' ? nrnNativeConsole : globalThis.console
@@ -162,9 +167,11 @@
     }
     const api = {
       start,
-      log(module) { event('log',module) },
-      warn(module) { event('warn',module) },
-      error(module) { event('error',module) },
+      // 匿名診断なので、記録するのは種類（module）と件数だけ。
+      // 2番目以降の引数（本文や詳細）は個人情報を含みうるため意図的に捨てる。
+      log(module, ..._details) { event('log',module) },
+      warn(module, ..._details) { event('warn',module) },
+      error(module, ..._details) { event('error',module) },
       problem(code) {
         if (!Object.hasOwn(problemCounts,code)) return
         problemCounts[code]++

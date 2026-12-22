@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 import {baseline,output} from '../scripts/build.mjs';
 test('generated: raw diagnostic values never escape the local console, host console is untouched',async()=>{
  const source=await readFile(output,'utf8');
- const start=source.indexOf('  var nrnConsoleConfig = null'),end=source.indexOf('  var createObject',start);
+ const start=source.indexOf('  // This facade is scoped to this userscript'),end=source.indexOf('  var createObject',start);
  const calls=[],host={};
  for(const key of ['log','info','warn','error','table','group','groupCollapsed','groupEnd'])host[key]=(...args)=>calls.push([key,...args]);
  const sandbox={console:host};

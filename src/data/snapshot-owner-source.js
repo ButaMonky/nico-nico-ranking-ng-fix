@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/data/snapshot-owner-source.js
+  // 【役割】Snapshot 検索APIで多数の動画の投稿者IDをまとめて補う。
+  // 【定義する名前】SnapshotOwnerSource
+  // ────────────────────────────────────────────────────────────
 
   // BRUSH-010: owner ID supplement for many videos in one Snapshot search GET.
   // Only for sm/nm videos still 'missing' after nicoad. Rows are matched by

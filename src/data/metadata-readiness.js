@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/data/metadata-readiness.js
+  // 【役割】動画の各項目（タイトル・タグ・投稿者など）が判定に使える状態かを管理する。詳細取得が終わったかとは別に、項目ごとに分かっているかを持つ。
+  // 【定義する名前】MetadataReadiness
+  // ────────────────────────────────────────────────────────────
   // Field knowledge is independent from the completion of a detail request.
   var MetadataReadiness = (function() {
     // Fields a detail (getthumbinfo) response can supply. A failed detail

@@ -1,3 +1,9 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/core/events.js
+  // 【役割】イベントの基礎部品。設定値や動画モデルの変更通知に使う EventEmitter、複数のリスナーをまとめて付け外しする Listeners、裏タブでも止まらないフレーム待ち nrnRequestFrame。
+  // 【定義する名前】EventEmitter, Listeners, nrnRequestFrame, nrnCancelFrame
+  // 【注意】requestAnimationFrame は裏タブで止まるため、NG処理の待ちには nrnRequestFrame を使う。
+  // ────────────────────────────────────────────────────────────
   var EventEmitter = (function() {
     var EventEmitter = function() {
       this._eventNameToListeners = new Map()

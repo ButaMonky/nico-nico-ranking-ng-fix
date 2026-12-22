@@ -1,3 +1,7 @@
+      // ────────────────────────────────────────────────────────────
+      // 【ファイル】src/autofill/pager-runtime.js
+      // 【役割】（setupAutoFill の続き）次のページのURL決定と、ページ送りの状態管理。
+      // ────────────────────────────────────────────────────────────
 
       // -------------------- PagerManager --------------------
       var pageNumberFromHref = function(href) {
@@ -253,9 +257,11 @@
           if (nativeLinks.length) {
             var summary = oldSummary || page.doc.createElement('span')
             if (!summary.className) summary.className = 'nrn-pager-summary'
-            const text = '表示・NG判定済みページ（斜線）：' + compactRanges([...scanned]).map(function(r) {
-              return r.start === r.end ? String(r.start) : r.start + '–' + r.end
-            }).join('、') + (scanned.size ? '' : 'なし')
+            // 161.1: 1行の説明文をやめ、小さなチップ「○〜○ページ目を表示中」にする
+            const text = scanned.size ? compactRanges([...scanned]).map(function(r) {
+              return r.start === r.end ? String(r.start) : r.start + '〜' + r.end
+            }).join('・') + 'ページ目を表示中' : 'このページだけ表示中'
+            summary.title = '斜線のページはこの一覧に読み込み済みです（NGで隠した動画を含む）'
             if (summary.textContent !== text) summary.textContent = text
             if (!summary.isConnected) nativeLinks[0].parentElement.after(summary)
           }
@@ -321,7 +327,7 @@
           })
 
           var nextPage = firstUnfetchedPageAfterCurrent()
-          var previewLinks = addPagerPreviewLinks(context, lastRangeAnchor, nextPage)
+          addPagerPreviewLinks(context, lastRangeAnchor, nextPage)
           var nextControls = context.nextControls
 
           if (nextPage == null) {

@@ -23,7 +23,7 @@ try {
     window.requests = []; window.hold = false; window.aborts = 0; window.storageWrites = 0;
     // The fixture has 36 physical slots even when IDs are rewritten alike.
     // Keep a real shortage to exercise in-flight AutoFill cancellation.
-    window.GM_getValue = (key, fallback) => ({autoFillEnabled:true, autoFillTargetCount:37,
+    window.GM_getValue = (key, fallback) => ({legacyInfoPaneEnabled:true, ngButtonHintShown:true, autoFillEnabled:true, autoFillTargetCount:37,
       autoFillMaxExtraPages:1, selfAdWarningEnabled:false, openNewWindow:false, ngTags:'["require-details"]'}[key] ?? fallback);
     window.fetches = []; window.fetchAborts = 0;
     window.fetch = (url, options) => new Promise((resolve, reject) => {
@@ -69,7 +69,7 @@ try {
   await ready();
   for (let i = 0; i < 5; i++) {
     await render('/search/query' + i + '?sort=registeredAt&order=desc', 'sm90000' + i, i % 2 === 0);
-    assert.equal(await page.locator('#nrn-config-bar').count(), 1);
+    assert.equal(await page.locator('#nrn-header-ng-menu').count(), 1);
     assert.equal(await page.locator('.nrn-movie-info-toggle').count(), initial, 'no duplicate controls after route change');
   }
   // Opening and closing an overlay must preserve the actual toggle node/model.
@@ -98,7 +98,7 @@ try {
   // Suspend outside results, then return using the same document.
   await page.evaluate(() => { history.pushState({}, '', '/my'); document.getElementById('results').innerHTML = '<p>Other page</p>'; });
   await page.waitForTimeout(150);
-  assert.equal(await page.locator('#nrn-config-bar').count(), 0);
+  assert.equal(await page.locator('#nrn-header-ng-menu').count(), 0);
   await render('/tag/returned', 'sm99999993');
   // React can retain the card nodes while updating title text for a new query.
   await page.evaluate(() => {

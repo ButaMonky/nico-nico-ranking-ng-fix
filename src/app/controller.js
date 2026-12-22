@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/app/controller.js
+  // 【役割】設定バーの操作（チェックボックスなど）を設定値へ反映する。
+  // 【定義する名前】Controller
+  // ────────────────────────────────────────────────────────────
   var Controller = (function() {
     var isMovieAnchor = function(e) {
       return e.dataset.nrnMovieAnchor === 'true'

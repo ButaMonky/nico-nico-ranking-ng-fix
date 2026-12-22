@@ -1,3 +1,7 @@
+      // ────────────────────────────────────────────────────────────
+      // 【ファイル】src/autofill/candidate-loader.js
+      // 【役割】（setupAutoFill の続き）候補の取得と蓄積。カードを作る前の安い判定（CandidateFilter）もここで通す。
+      // ────────────────────────────────────────────────────────────
 
 
       // -------------------- CandidateSource / pool --------------------
@@ -20,14 +24,14 @@
           while (candidatePool.length < minNeeded && lastFetchedHadNext !== false) {
             if (!mayRequest()) break
             issuedThisCall++
-            var result = await snapshotFetchOffset(snapshotOffset,undefined,signal)
+            var snapshotPage = await snapshotFetchOffset(snapshotOffset,undefined,signal)
             if (page._disposed || signal?.aborted) return
             snapshotOffset += 100
             fetchedExtraPages++
-            totalFetchedItems += result.items.length
-            lastFetchedHadNext = result.hasNextPage
+            totalFetchedItems += snapshotPage.items.length
+            lastFetchedHadNext = snapshotPage.hasNextPage
 
-            var filtered = filterFreshItems(result.items)
+            var filtered = filterFreshItems(snapshotPage.items)
             var fresh = filtered.freshItems
 
             if (requestedMode === 'snapshot') {
@@ -60,10 +64,10 @@
             var cheap = candidateFilter.partition(fresh)
             totalCheapPrefilteredNg += cheap.rejected
             fresh = cheap.passed
-            logCandidateTable('API取得 offset=' + result.offset, fresh)
+            logCandidateTable('API取得 offset=' + snapshotPage.offset, fresh)
             fresh.forEach(function(item) { candidatePool.push(item) })
 
-            if (!result.items.length) break
+            if (!snapshotPage.items.length) break
           }
         } else {
           while (candidatePool.length < minNeeded && lastFetchedHadNext !== false) {

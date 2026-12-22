@@ -132,3 +132,7 @@ test('search values: counts, duration and registration time keep 0 apart from un
  for(const bad of ['2026-09-20 02:56:13','2026-09-20T02:56:13','2026/09/20',1758300000000,'',null,'2026-13-40T99:99+09:00'])
   assert.strictEqual(A.normalize({id:'sm1',registeredAt:bad}).registeredAtMs,null,String(bad));
 });
+test('fetched pages: videos the site masks for this viewer are not refill candidates',async()=>{
+ const result=await fetchPage([{id:'sm1',title:'a',requireSensitiveMasking:true},{id:'sm2',title:'b',requireSensitiveMasking:false},{id:'sm3',title:'c'}]);
+ assert.deepEqual(Array.from(result.items,i=>i.id),['sm2','sm3']);
+});

@@ -1,10 +1,17 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/ui/rule-editor.js
+  // 【役割】組み合わせNGの編集画面（「詳しいNG設定」タブ）。下書きを編集し「適用」で設定に保存する。ひな形と条件の項目のグループもここ。
+  // 【定義する名前】RuleEditor
+  // ────────────────────────────────────────────────────────────
   // Draft editing is isolated from Config until Apply. Uses the runtime evaluator for previews.
   var RuleEditor = (function() {
     const clone = value => JSON.parse(JSON.stringify(value))
     const id = () => 'rule-' + Date.now() + '-' + Math.random().toString(36).slice(2,9)
+    /** @param {string} [field] @param {string} [operator] @param {*} [value] */
     const condition = (field = 'title', operator = 'contains', value = '') =>
       ({kind:'condition', field, operator, value, not:false})
     const group = (op, children, not = false) => ({kind:'group', op, children, not})
+    /** 「この例から作る」のひな形。[表示名, 条件式を作る関数]。 @type {Array<[string, () => any]>} */
     const templates = [
       ['白紙から作る', () => group('AND', [condition()])],
       ['タイトルとタグの両方で絞る', () => group('AND', [condition('title','contains','実況'), condition('tag','contains','ゲーム')])],

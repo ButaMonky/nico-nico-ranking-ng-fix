@@ -1,3 +1,7 @@
+// ────────────────────────────────────────────────────────────
+// 【ファイル】src/preview/preview-data.js
+// 【役割】ホバープレビュー用のデータ取得（動画の再生情報とコメント）。
+// ────────────────────────────────────────────────────────────
 // Experimental, ordinary browser fetch only. Contract: saved 2026-09-13 Web
 // client, HOVER-PREVIEW-HANDOFF.md and COMMENTS-READ.md (2026-09-20).
 // Header values 6/0 are documented client defaults, not a current-live guarantee.

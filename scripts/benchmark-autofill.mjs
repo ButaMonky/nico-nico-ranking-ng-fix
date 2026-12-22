@@ -12,6 +12,15 @@ const {chromium}=require(process.env.NRN_PLAYWRIGHT || 'playwright');
 const args=process.argv.slice(2),option=(key,fallback)=>{const i=args.indexOf(key);return i<0?fallback:args[i+1];};
 const ref=option('--ref','working'),selected=option('--scenario','all');
 const stopMode=option('--exercise-stop','none');
+// --exhaust: 目標件数を全件より多くして、最終ページまで取得して正常終了する経路を通す。
+const exhaust=args.includes('--exhaust');
+// --heavy-lists: 当たらない大きなNGリスト（実利用に近い件数）を足し、リストの大きさによる遅さを測る。
+const heavy=args.includes('--heavy-lists');
+const profileOut=option('--profile',null);
+const heavyLists=()=>({ngMovies:Array.from({length:5000},(_,i)=>'sm9'+String(i).padStart(7,'0')),
+ ngTags:Array.from({length:800},(_,i)=>'heavy-tag-'+i),ngUserNames:Array.from({length:400},(_,i)=>'heavy-name-'+i),
+ ngTitles:Array.from({length:300},(_,i)=>'heavy-title-'+i),ngUserIds:Array.from({length:2000},(_,i)=>900000+i),
+ visitedMovies:Array.from({length:8000},(_,i)=>'sm8'+String(i).padStart(7,'0'))});
 if(!['none','target','disabled'].includes(stopMode))throw Error('Invalid stop mode');
 if(ref!=='working'&&!/^[a-f0-9]{7,40}$/i.test(ref))throw Error('Invalid ref');
 const names=selected==='all'?scenarioNames:[selected];for(const name of names)makeScenario(name);
@@ -27,8 +36,11 @@ const browser=await chromium.launch({headless:true,executablePath:process.env.NR
 const results=[];
 try{
  for(const name of names){
-  const data=makeScenario(name),context=await browser.newContext({viewport:{width:1280,height:900}}),page=await context.newPage();
+  const data=makeScenario(name);if(heavy){const h=heavyLists();for(const k of Object.keys(h))data.settings[k]=[...(Array.isArray(data.settings[k])?data.settings[k]:[]),...h[k]];}if(exhaust){data.settings={...data.settings,autoFillTargetCount:1000};data.target=data.items.length;data.expectedIds=data.items.map(x=>x.id);}
+  const context=await browser.newContext({viewport:{width:1280,height:900}}),page=await context.newPage();
   let initialHtml='';const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  // 未処理の Promise の失敗（async 関数内の例外）も失敗として数える。
+  page.on('console',m=>{if(m.type()==='error'&&/Unhandled|Uncaught/.test(m.text()))errors.push(m.text());});
   await context.route('**/*',route=>{
    if(route.request().resourceType()==='document')return route.fulfill({contentType:'text/html',body:initialHtml||'<!doctype html><html><body></body></html>'});
    return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'});
@@ -72,6 +84,7 @@ try{
   },{holdFirst:stopMode!=='none',settings:data.settings,pages:{...Object.fromEntries(Array.from({length:data.lastPage},(_,i)=>[i+1,data.html(i+1)])),end:data.html(data.lastPage+1)},details:Object.fromEntries(data.items.map(x=>[x.id,data.xml(x.id)]))});
   const pair=[];
   for(const cache of ['cold','warm']){
+   let cdp=null;if(profileOut&&cache==='cold'){cdp=await context.newCDPSession(page);await cdp.send('Profiler.enable');await cdp.send('Profiler.setSamplingInterval',{interval:100});await cdp.send('Profiler.start');}
    await page.goto('http://nrn.test/tag/fixture');const started=performance.now();
    await page.addScriptTag({content:instrumented});
    let earlyStop=null;
@@ -88,8 +101,9 @@ try{
    catch(error){throw Error(name+' '+cache+' benchmark did not settle: '+JSON.stringify({errors,...await page.evaluate(()=>({state:window.__nrnBenchState?.(),wire:window.__nrnBenchWire,rootCount:document.querySelectorAll('[data-decoration-video-id]').length,modelCount:window.__nrnBenchModel?.movies?._idToMovie?.size,badge:document.querySelector('#nrn-status-badge')?.textContent}))}));}
    const result=await page.evaluate(()=>({state:window.__nrnBenchState(),wire:window.__nrnBenchWire,initial:window.__nrnInitialPerformance}));
    result.elapsedMs=performance.now()-started;result.cache=cache;
+   if(cdp){const {profile}=await cdp.send('Profiler.stop');(await import('node:fs')).writeFileSync(profileOut,JSON.stringify(profile));}
    if(earlyStop){result.earlyStop=earlyStop;assert.deepEqual(result.wire.pageNumbers,[2,2],'resume must retry the cancelled page, not skip it');}
-   assert.equal(result.state.phase,'completed',name+': '+JSON.stringify(result));assert.equal(result.state.visible,data.target,name);
+   assert.equal(result.state.phase,exhaust?'stopped':'completed',name+': '+JSON.stringify(result));assert.equal(result.state.visible,data.target,name);
    assert.deepEqual(result.state.ids,data.expectedIds,name+' must retain the original filtered order');assert.equal(result.wire.otherRequests,0,name);
    assert.deepEqual(errors,[],name);
    if(args.includes('--exercise-settings')){

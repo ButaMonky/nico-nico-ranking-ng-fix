@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/ui/pager-journey.js
+  // 【役割】ページ送り（1,2,3…）に、自動継ぎ足しで読み込み済みのページを表示する。
+  // 【定義する名前】PagerJourney
+  // ────────────────────────────────────────────────────────────
   // One document only: no video data, user IDs or NG decisions are persisted here.
   var PagerJourney = (function() {
     const histories = new Map(), ttl = 30 * 60 * 1000

@@ -21,7 +21,7 @@ try {
  await page.evaluate(html=>document.getElementById('results').innerHTML=html,card);
  await page.evaluate(()=>{
   window.requests=[];window.writes=0;window.fetchCalls=0;
-  window.GM_getValue=(key,fallback)=>({autoFillEnabled:false,openNewWindow:false,developerMode:true,developerDiagnosticMode:'manual'}[key]??fallback);
+  window.GM_getValue=(key,fallback)=>({legacyInfoPaneEnabled:true,autoFillEnabled:false,openNewWindow:false,developerMode:true,developerDiagnosticMode:'manual'}[key]??fallback);
   window.GM_setValue=()=>{writes++;};
   window.fetch=()=>{fetchCalls++;throw Error('unexpected network');};
   window.GM_xmlhttpRequest=options=>{

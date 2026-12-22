@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/core/owner-id.js
+  // 【役割】ユーザーID・チャンネルIDの解析。桁の大きいIDを数値に丸めず文字列のまま扱う。
+  // 【定義する名前】OwnerId
+  // ────────────────────────────────────────────────────────────
 
   // BRUSH-012A: one place that parses user/channel IDs without rounding.
   // A string is validated as decimal digits first and never passes through

@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/legacy/thumb-info-listener.js
+  // 【役割】getthumbinfo などの取得結果を Movie に反映する受け口（タグ・投稿者・ジャンル・説明文）。
+  // 【定義する名前】ThumbInfoListener
+  // ────────────────────────────────────────────────────────────
   var ThumbInfoListener = (function() {
     var createTagBuilder = function(config) {
       var map = new Map()

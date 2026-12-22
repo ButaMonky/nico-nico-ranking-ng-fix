@@ -1,3 +1,9 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/ng/verdict-cache.js
+  // 【役割】NG判定結果の記憶。NGになった動画IDを NG設定ごとのグループに分けて保存し、次回は詳細取得を待たずに表示前に隠す。設定を外すとそのグループだけ消える。
+  // 【定義する名前】NgVerdictCache
+  // 【注意】見ている画面や検索語に左右されるルールは記憶しない（usesContext）。
+  // ────────────────────────────────────────────────────────────
   // BRUSH-060: NG判定結果の記憶（高速非表示）。
   //
   // タグ・投稿者・ロックタグ数・複合NGでNGと確定した動画IDを、NGになった理由の
@@ -53,14 +59,28 @@
 
     // Which group keys the current settings allow. Built from Config in the
     // normal path and from raw GM values at document-start.
+    // 161.1: 「効く画面」を絞ったルールは画面によって結果が変わるので記憶しない。
+    // 例外（必ず表示）の組み合わせもNGのグループではない。
+    const scopedKeys = function(rawMeta) {
+      const out = new Set()
+      let map = {}
+      try { map = typeof rawMeta === 'string' ? JSON.parse(rawMeta || '{}') : (rawMeta || {}) } catch (e) {}
+      for (const [k, m] of Object.entries(map || {})) if (m && ((Array.isArray(m.screens) && m.screens.length) || m.action === 'allow')) out.add(k)
+      return out
+    }
     const index = function(lists) {
+      const scoped = scopedKeys(lists.meta)
+      const keep = (store, values, norm) => scoped.size ? values.filter(v => !scoped.has(store + ':' + norm(v))) : values
+      const up = v => String(v).toUpperCase()
+      const idNorm = v => (typeof OwnerId !== 'undefined' ? OwnerId.canonical(v) : null) ?? String(v)
       const rules = ruleKeys(lists.rulesEnabled, lists.rulesJson)
+      for (const id of [...rules.keys()]) if (scoped.has('rule:' + id)) rules.delete(id)
       return {
-        ownerIds: idSet([...lists.userIds, ...lists.channelIds]),
-        ownerNames: upperSet(lists.userNames),
-        tags: upperSet(lists.tags),
-        lockedTags: upperSet(lists.lockedTags),
-        titles: upperSet(lists.titles || []),
+        ownerIds: idSet([...keep('ngUserIds', lists.userIds, idNorm), ...keep('ngChannelIds', lists.channelIds, idNorm)]),
+        ownerNames: upperSet(keep('ngUserNames', lists.userNames, up)),
+        tags: upperSet(keep('ngTags', lists.tags, up)),
+        lockedTags: upperSet(keep('ngLockedTags', lists.lockedTags, up)),
+        titles: upperSet(keep('ngTitles', lists.titles || [], up)),
         lockCount: lists.lockCountEnabled ? String(lists.lockCountThreshold) : null,
         ruleIdToKey: rules,
         ruleKeys: new Set(rules.values()),
@@ -75,6 +95,7 @@
         lockCountThreshold: config.ngLockedTagCountThreshold.value,
         rulesEnabled: config.advancedNgRulesEnabled.value,
         rulesJson: config.advancedNgRulesJson.value,
+        meta: config.ruleMetaJson?.value || '{}',
       })
     }
     const indexFromRaw = function(read) {
@@ -86,6 +107,7 @@
         lockCountThreshold: read('ngLockedTagCountThreshold', 5),
         rulesEnabled: read('advancedNgRulesEnabled', false) === true,
         rulesJson: read('advancedNgRulesJson', '[]'),
+        meta: read('ruleMetaJson', '{}'),
       })
     }
     const valid = function(key, idx) {
@@ -225,12 +247,19 @@
       }
       return false
     }
+    // 描画前に隠したカードを動画IDごとに覚えておく。解除は判定のたびに
+    // 呼ばれるので、毎回ページ全体を検索しない（mark だけが隠す）。
+    const prehidden = new Map()
     const mark = function(node, hidden, rules) {
       if (node.nodeType !== 1) return
       const apply = el => {
         if (el.dataset.nrnAutofill === 'true' || el.hasAttribute(PREHIDE_ATTR)) return
         const id = el.getAttribute('data-decoration-video-id')
-        if (id && (hidden.has(id) || domMatch(el, id, rules))) { el.setAttribute(PREHIDE_ATTR, ''); stats.prehidden++; ensureStyleFn?.() }
+        if (id && (hidden.has(id) || domMatch(el, id, rules))) {
+          el.setAttribute(PREHIDE_ATTR, ''); stats.prehidden++; ensureStyleFn?.()
+          if (!prehidden.has(id)) prehidden.set(id, new Set())
+          prehidden.get(id).add(el)
+        }
       }
       if (node.hasAttribute('data-decoration-video-id')) apply(node)
       else {
@@ -255,7 +284,6 @@
         titles: config.ngTitles.array.filter(v => typeof v === 'string' && v).map(v => v.toUpperCase()),
       }
     }
-    const hasRules = r => Boolean(r && (r.movies.size || r.owners.size || r.titles.length))
     // Set by installEarly: adds the hiding style the first time a card is
     // hidden, so pages where nothing is hidden (e.g. watch) stay untouched.
     let ensureStyleFn = null
@@ -309,11 +337,15 @@
     }
 
     const releaseId = function(doc, id) {
-      for (const el of doc.querySelectorAll('[' + PREHIDE_ATTR + '][data-decoration-video-id="' + id + '"]')) {
-        el.removeAttribute(PREHIDE_ATTR); stats.released++
+      const els = prehidden.get(id)
+      if (!els) return
+      prehidden.delete(id)
+      for (const el of els) {
+        if (el.hasAttribute(PREHIDE_ATTR)) { el.removeAttribute(PREHIDE_ATTR); stats.released++ }
       }
     }
     const releaseAll = function(doc) {
+      prehidden.clear()
       for (const el of doc.querySelectorAll('[' + PREHIDE_ATTR + ']')) { el.removeAttribute(PREHIDE_ATTR); stats.released++ }
     }
     const stopEarly = function() {
@@ -383,9 +415,12 @@
       }).catch(() => {})
       for (const key of ['ngMovies','ngUserIds','ngChannelIds','ngUserNames','ngTags','ngLockedTags','ngTitles',
         'ngLockedTagCountEnabled','ngLockedTagCountThreshold','advancedNgRulesEnabled','advancedNgRulesJson',
-        'ngMovieVisible','ngVerdictCacheEnabled','useGetThumbInfo']) {
+        'ngMovieVisible','ngVerdictCacheEnabled','useGetThumbInfo','ruleMetaJson']) {
         config[key]?.on?.('changed', settingsChanged)
       }
+      // 161.1: 例外（必ず表示）が変わったら、記憶したNGは信用できないので消す
+      // （補充の「読み込む前に除外」で、例外にした投稿者の動画まで飛ばさないため）。
+      for (const key of ['allowUserIds','allowChannelIds','allowTags']) config[key]?.on?.('changed', () => { clear().catch(() => {}) })
       ready.then(settingsChanged)
       return {enabled, ready}
     }

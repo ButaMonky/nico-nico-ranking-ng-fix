@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/nico/list-page.js
+  // 【役割】検索・タグ検索・ランキング・ショート検索のページ（現在のニコニコはすべて同じ React アプリ）。カードの読み取り、追加カードの作成（本来のカードと同じ形式）、設定バー、ヘッダーの「NG動画を表示」。
+  // 【定義する名前】ListPage
+  // ────────────────────────────────────────────────────────────
   var ListPage = (function(_super) {
 
     const wrapTitleTextNodeInElement = parentOfTitleTextNode => {
@@ -18,9 +23,19 @@
 
     const formatSecondsAsDuration = seconds => {
       seconds = Math.max(0, Math.trunc(seconds || 0));
-      const m = Math.floor(seconds / 60);
-      const s = seconds % 60;
-      return m + ':' + (s < 10 ? '0' + s : s);
+      const h = Math.floor(seconds / 3600);
+      const m = Math.floor(seconds / 60) % 60;
+      const pad = n => String(n).padStart(2, '0');
+      return h > 0 ? h + ':' + pad(m) + ':' + pad(seconds % 60) : m + ':' + pad(seconds % 60);
+    };
+
+    // Same rule as the site's cards: 9,999 / 1.3万 / 103万 / 1.25億, truncated.
+    const formatCount = value => {
+      const n = Math.max(0, Math.trunc(Number(value) || 0));
+      if (n < 1e4) return n.toLocaleString();
+      const [unit, label, decimals] = n >= 1e8 ? [1e8, '億', n >= 1e10 ? 0 : n >= 1e9 ? 1 : 2] : [1e4, '万', n >= 1e6 ? 0 : 1];
+      const scale = 10 ** decimals;
+      return (Math.floor(n / (unit / scale)) / scale).toLocaleString() + label;
     };
 
     const formatRelativeOrDate = isoString => {
@@ -35,6 +50,8 @@
 
     const VIEW_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40" class="w_font h_font"><path fill-rule="evenodd" d="M35.18 16.92 8.01 2.94C5.56 1.68 2.5 3.26 2.5 5.78v27.96c0 2.52 3.06 4.1 5.51 2.84L35.18 22.6c2.45-1.26 2.45-4.42 0-5.68" clip-rule="evenodd"></path></svg>';
     const COMMENT_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40" class="w_font h_font"><path fill-rule="evenodd" d="M5.38 1.67A2.9 2.9 0 0 0 2.5 4.53v20.65c0 1.58 1.3 2.87 2.88 2.87h5.75v9.31c0 1.58 1 2.04 2.2 1.03l10.75-10.34h10.06a2.9 2.9 0 0 0 2.88-2.87V4.53c0-1.57-1.3-2.86-2.88-2.86z" clip-rule="evenodd"></path></svg>';
+    const LIKE_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40" class="w_font h_font"><path fill-rule="evenodd" d="M19.12 35.97c-.71-.42-17.45-10.41-17.45-22.6 0-5.27 3.5-10.87 9.99-10.87a8.5 8.5 0 0 1 7.9 5.54c.13.4.76.4.89 0a8.6 8.6 0 0 1 7.9-5.54c6.48 0 9.98 5.6 9.98 10.87 0 12.19-16.74 22.18-17.45 22.6a1.7 1.7 0 0 1-1.76 0" clip-rule="evenodd"></path></svg>';
+    const MYLIST_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40" class="w_font h_font"><path fill-rule="evenodd" d="M35.28 7.07H22.44l-1.3-3.34a4.9 4.9 0 0 0-4.2-2.9H4.72a3.1 3.1 0 0 0-3.05 3.12v28.06a3.1 3.1 0 0 0 3.05 3.12h30.56a3.1 3.1 0 0 0 3.05-3.11V10.19a3.1 3.1 0 0 0-3.05-3.12" clip-rule="evenodd"></path></svg>';
     const NICOAD_RIBBON = {
       gold: "data:image/svg+xml,%3csvg%20width='50'%20height='50'%20viewBox='0%200%2050%2050'%20fill='none'%20xmlns='http://www.w3.org/2000/svg'%3e%3cpath%20fill-rule='evenodd'%20clip-rule='evenodd'%20d='M48.9979%200H3.00073H1.00024C0.448108%200%200%200.448108%200%201.00024V3.00073V48.9979C0%2049.8911%201.08126%2050.3362%201.71041%2049.702L3.7109%2047.6855C3.89694%2047.4975%204.00097%2047.2444%204.00097%2046.9814V40.0097L40.0097%204.00097H46.9814C47.2454%204.00097%2047.4985%203.89694%2047.6855%203.7109L49.702%201.71041C50.3362%201.08126%2049.8911%200%2048.9979%200Z'%20fill='%23FFD700'/%3e%3cg%20clip-path='url(%23clip0_597_346)'%3e%3cpath%20fill-rule='evenodd'%20clip-rule='evenodd'%20d='M10.6963%205.59039C11.2495%205.04209%2012.4718%205.27496%2013.9554%206.08324L13.7742%207.09236C13.0017%206.72641%2012.4028%206.64263%2012.1231%206.92109C11.4725%207.57042%2012.7897%209.93858%2015.0717%2012.2119C17.3524%2014.4839%2019.7293%2015.8011%2020.3811%2015.1505C20.662%2014.8794%2020.5758%2014.2745%2020.2086%2013.5044L21.2141%2013.3245C22.0261%2014.8055%2022.2602%2016.0204%2021.7106%2016.5699C21.5862%2016.687%2021.4321%2016.7695%2021.2658%2016.8102L21.267%2016.8127L9.91263%2019.8486L9.34337%2021.9679C9.32858%2022.032%209.29654%2022.0911%209.24972%2022.1392C8.86405%2022.515%207.63435%2021.9051%206.4909%2020.7641C5.34745%2019.6219%204.7326%2018.3935%205.11211%2018.014C5.16016%2017.9684%205.21931%2017.9364%205.28461%2017.9216L7.4101%2017.3536L10.4499%206.03395C10.4917%205.86638%2010.5768%205.7136%2010.6963%205.59039ZM21.558%2010.6172C21.8389%2010.5421%2022.1272%2010.7084%2022.2024%2010.9881L22.2319%2011.099C22.3071%2011.3787%2022.1408%2011.6658%2021.8598%2011.7409L18.1757%2012.7254C17.8947%2012.8006%2017.6076%2012.6342%2017.5312%2012.3546L17.5017%2012.2437C17.4265%2011.964%2017.5928%2011.6769%2017.8738%2011.6017L21.558%2010.6172ZM19.2388%207.22949C19.4445%207.02496%2019.7772%207.02496%2019.983%207.22949L20.0643%207.31205C20.2701%207.51658%2020.2701%207.84802%2020.0643%208.05256L16.9556%2011.1526C16.7498%2011.3571%2016.4171%2011.3571%2016.2113%2011.1526L16.13%2011.0713C15.9242%2010.8655%2015.9242%2010.5341%2016.13%2010.3295L19.2388%207.22949ZM16.0671%205.00177L16.1607%205.01806L16.2728%205.04763C16.5538%205.12279%2016.7201%205.41111%2016.6449%205.6908L15.6567%209.36256C15.5828%209.64226%2015.2932%209.80859%2015.0135%209.73343L14.9014%209.70386C14.6205%209.6287%2014.4541%209.34162%2014.5293%209.06192L15.5175%205.38893C15.5927%205.10924%2015.8798%204.9429%2016.1607%205.01806L16.0671%205.00177Z'%20fill='%23DCA000'/%3e%3c/g%3e%3cdefs%3e%3cclipPath%20id='clip0_597_346'%3e%3crect%20width='18'%20height='18'%20fill='white'%20transform='translate(5%205)'/%3e%3c/clipPath%3e%3c/defs%3e%3c/svg%3e",
       silver: "data:image/svg+xml,%3csvg%20width='50'%20height='50'%20viewBox='0%200%2050%2050'%20fill='none'%20xmlns='http://www.w3.org/2000/svg'%3e%3cpath%20fill-rule='evenodd'%20clip-rule='evenodd'%20d='M48.9979%200H3.00073H1.00024C0.448108%200%200%200.448108%200%201.00024V3.00073V48.9979C0%2049.8911%201.08126%2050.3362%201.71041%2049.702L3.7109%2047.6855C3.89694%2047.4975%204.00097%2047.2444%204.00097%2046.9814V40.0097L40.0097%204.00097H46.9814C47.2454%204.00097%2047.4985%203.89694%2047.6855%203.7109L49.702%201.71041C50.3362%201.08126%2049.8911%200%2048.9979%200Z'%20fill='%23BEC8C8'/%3e%3cg%20clip-path='url(%23clip0_597_345)'%3e%3cpath%20fill-rule='evenodd'%20clip-rule='evenodd'%20d='M10.6963%205.59039C11.2495%205.04209%2012.4718%205.27496%2013.9554%206.08324L13.7742%207.09236C13.0017%206.72641%2012.4028%206.64263%2012.1231%206.92109C11.4725%207.57042%2012.7897%209.93858%2015.0717%2012.2119C17.3524%2014.4839%2019.7293%2015.8011%2020.3811%2015.1505C20.662%2014.8794%2020.5758%2014.2745%2020.2086%2013.5044L21.2141%2013.3245C22.0261%2014.8055%2022.2602%2016.0204%2021.7106%2016.5699C21.5862%2016.687%2021.4321%2016.7695%2021.2658%2016.8102L21.267%2016.8127L9.91263%2019.8486L9.34337%2021.9679C9.32858%2022.032%209.29654%2022.0911%209.24972%2022.1392C8.86405%2022.515%207.63435%2021.9051%206.4909%2020.7641C5.34745%2019.6219%204.7326%2018.3935%205.11211%2018.014C5.16016%2017.9684%205.21931%2017.9364%205.28461%2017.9216L7.4101%2017.3536L10.4499%206.03395C10.4917%205.86638%2010.5768%205.7136%2010.6963%205.59039ZM21.558%2010.6172C21.8389%2010.5421%2022.1272%2010.7084%2022.2024%2010.9881L22.2319%2011.099C22.3071%2011.3787%2022.1408%2011.6658%2021.8598%2011.7409L18.1757%2012.7254C17.8947%2012.8006%2017.6076%2012.6342%2017.5312%2012.3546L17.5017%2012.2437C17.4265%2011.964%2017.5928%2011.6769%2017.8738%2011.6017L21.558%2010.6172ZM19.2388%207.22949C19.4445%207.02496%2019.7772%207.02496%2019.983%207.22949L20.0643%207.31205C20.2701%207.51658%2020.2701%207.84802%2020.0643%208.05256L16.9556%2011.1526C16.7498%2011.3571%2016.4171%2011.3571%2016.2113%2011.1526L16.13%2011.0713C15.9242%2010.8655%2015.9242%2010.5341%2016.13%2010.3295L19.2388%207.22949ZM16.0671%205.00177L16.1607%205.01806L16.2728%205.04763C16.5538%205.12279%2016.7201%205.41111%2016.6449%205.6908L15.6567%209.36256C15.5828%209.64226%2015.2932%209.80859%2015.0135%209.73343L14.9014%209.70386C14.6205%209.6287%2014.4541%209.34162%2014.5293%209.06192L15.5175%205.38893C15.5927%205.10924%2015.8798%204.9429%2016.1607%205.01806L16.0671%205.00177Z'%20fill='%23889C9C'/%3e%3c/g%3e%3cdefs%3e%3cclipPath%20id='clip0_597_345'%3e%3crect%20width='18'%20height='18'%20fill='white'%20transform='translate(5%205)'/%3e%3c/clipPath%3e%3c/defs%3e%3c/svg%3e"
@@ -129,12 +146,6 @@
     const isTargetPage = () => {
       return ListPage.is(location) || SearchPage.is(location);
     };
-    var parent = function(className, child) {
-      for (var e = child; e; e = e.parentNode) {
-        if (e.classList.contains(className)) return e
-      }
-      return null
-    }
     var ListPage = function(doc) {
       _super.call(this, doc)
       this.movieRoots = [];
@@ -355,9 +366,6 @@
             var thumb = root.querySelector('img[src*="/nicovideo/thumbnails/"]')
             var times = root.querySelectorAll('time')
             var durationSpan = root.querySelector('.pos_absolute time span')
-            var ownerAnchor = root.querySelector('a[href*="/user/"]')
-            var ownerImg = ownerAnchor && ownerAnchor.querySelector('img')
-            var ownerNameElem = ownerAnchor && ownerAnchor.querySelector('p')
             var metaSpans = root.querySelectorAll('.ff_metaNumber span')
 
             var duration = 0
@@ -368,12 +376,6 @@
               } else if (parts.length === 3 && parts.every(Number.isFinite)) {
                 duration = parts[0] * 3600 + parts[1] * 60 + parts[2]
               }
-            }
-
-            var ownerId = null
-            if (ownerAnchor) {
-              var m = ownerAnchor.getAttribute('href').match(/\/user\/(\d+)/)
-              if (m) ownerId = Number(m[1])
             }
 
             var registeredAt = ''
@@ -519,6 +521,8 @@
           }
         })
 
+        // The site masks these for this viewer; never inject them unmasked.
+        items = items.filter(item => !item.requireSensitiveMasking)
         const owners = items.map(item => OwnerEvidence.normalize(item.owner))
         if (owners.length && owners.every(Boolean)) {
           const counts = new Map(), seen = new Set()
@@ -592,8 +596,8 @@
         if (existing) return existing
         var label = this.doc.createElement('div')
         label.id = 'nrn-autofill-label'
-        label.textContent = '↓ ここから自動継ぎ足し（次ページ以降の動画）'
-        label.style.cssText = 'width:100%;font-size:80%;color:#999;margin:12px 0 4px;border-top:1px dashed #999;padding-top:8px;'
+        label.textContent = 'ここから次のページの動画（NGを除いて補充）'
+        label.style.cssText = 'display:flex;align-items:center;gap:12px;width:100%;font-size:12px;color:#8a929b;margin:16px 0 8px;'
         var wrap = this.doc.createElement('div')
         wrap.className = 'cq-t_inline-size'
         var container = this.doc.createElement('div')
@@ -612,7 +616,10 @@
         // the r405x720 "shortUrl" image, no duration badge), copied from the
         // captured /tag_shorts/ markup.
         var isShort = /^ss\d/.test(item.id) || item.contentType === 'short'
-        var thumbUrl = (item.thumbnail && ((isShort && item.thumbnail.shortUrl) || item.thumbnail.listingUrl || item.thumbnail.middleUrl || item.thumbnail.url)) || ''
+        // 下のHTML文字列に埋め込むURLは、APIの値に " や < が入っていても
+        // 属性から抜け出さないようにエスケープする（本文は後で textContent で入れる）。
+        var attr = function(v) { return String(v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }
+        var thumbUrl = (item.thumbnail && ((isShort && item.thumbnail.shortUrl) || item.thumbnail.nHdUrl || item.thumbnail.listingUrl || item.thumbnail.middleUrl || item.thumbnail.url)) || ''
         var watchUrl = 'https://www.nicovideo.jp/' + (isShort ? 'shorts/' : 'watch/') + item.id
         var view = (item.count && item.count.view) || 0
         var comment = (item.count && item.count.comment) || 0
@@ -648,45 +655,48 @@
         root.innerHTML = isShort ?
           '<div class="--short-video-meta-height_calc({lineHeights.1}_*_2_*_{fontSizes.s}_+_{sizes.base}_+_{sizes.x0_5}) d_flex flex-d_column w_100% min-h_[calc(_100cqi_*_3_/_2_+_{lineHeights.base}_*_2_*_{fontSizes.l}_+_{sizes.base}_+_{sizes.base}_+_var(--short-video-meta-height)_+_{sizes.x3}_)] [@container_(max-width:_{sizes.thumbnail_2:3.xl})]:min-h_[calc(_100cqi_*_3_/_2_+_{lineHeights.base}_*_2_*_{fontSizes.base}_+_{sizes.base}_+_{sizes.base}_+_var(--short-video-meta-height)_+_{sizes.x3}_)]">' +
             '<div class="pos_relative nrn-thumb-anchor-wrap">' +
-              '<a href="' + watchUrl + '" class="hover:c_action.primaryAzure">' +
+              '<a href="' + attr(watchUrl) + '" class="hover:c_action.primaryAzure">' +
                 '<div class="pos_relative asp_2:3 bg-c_layer.surfaceHighEmBlack bdr_m ov_hidden content-visibility_auto contain_content w_100% min-w_100% d_flex flex-d_column jc_center [&_>_img]:w_100%" data-group="true">' +
-                  '<img alt="" class="mx_auto bdr_s" loading="lazy" decoding="async" src="' + thumbUrl + '">' +
+                  '<img alt="" class="mx_auto bdr_s" loading="lazy" decoding="async" src="' + attr(thumbUrl) + '">' +
                 '</div>' +
               '</a>' +
             '</div>' +
-            '<a href="' + watchUrl + '" class="hover:c_action.primaryAzure fs_l mt_base mb_base fw_bold lc_2 visited:text-layer_visited groupHover:text-layer_accentAzure [@container_(max-width:_{sizes.thumbnail_2:3.xl})]:fs_base h_[calc({lineHeights.base}_*_2em)] nrn-title-anchor"></a>' +
+            '<a href="' + attr(watchUrl) + '" class="hover:c_action.primaryAzure fs_l mt_base mb_base fw_bold lc_2 visited:text-layer_visited groupHover:text-layer_accentAzure [@container_(max-width:_{sizes.thumbnail_2:3.xl})]:fs_base h_[calc({lineHeights.base}_*_2em)] nrn-title-anchor"></a>' +
             '<div class="fs_s flex-wrap_wrap d_flex gap_base mb_x0_5 text-layer_lowEm [&_>_*]:d_flex [&_>_*]:ai_center [&_>_*]:gap_x0_5 [&_>_*]:lh_1 [&_>_*]:ff_metaNumber [&_>_*]:fs_s [&_>_*]:white-space_nowrap">' +
               '<time class="nrn-registered-at">' + formatRelativeOrDate(item.registeredAt) + '</time>' +
-              '<p>' + VIEW_ICON_SVG + '<span class="white-space_nowrap">' + view.toLocaleString() + '</span></p>' +
-              '<p>' + COMMENT_ICON_SVG + '<span class="white-space_nowrap">' + comment.toLocaleString() + '</span></p>' +
+              '<p>' + VIEW_ICON_SVG + '<span class="white-space_nowrap">' + formatCount(view) + '</span></p>' +
+              '<p>' + COMMENT_ICON_SVG + '<span class="white-space_nowrap">' + formatCount(comment) + '</span></p>' +
             '</div>' +
             (ownerUrl ?
-              '<a data-group-ignore="true" href="' + ownerUrl + '" class="hover:c_action.primaryAzure d_flex gap_x0_5 ai_center text-layer_mediumEm w_fit-content">' +
-                '<img alt="" class="bdr_full ov_hidden contain_content_size w_x3 min-w_x3 h_x3" loading="lazy" decoding="async" src="' + ownerIcon + '">' +
+              '<a data-group-ignore="true" href="' + attr(ownerUrl) + '" class="hover:c_action.primaryAzure d_flex gap_x0_5 ai_center text-layer_mediumEm w_fit-content">' +
+                '<img alt="" class="bdr_full ov_hidden contain_content_size w_x3 min-w_x3 h_x3" loading="lazy" decoding="async" src="' + attr(ownerIcon) + '">' +
                 '<p class="fs_s fw_bold lc_1"></p>' +
               '</a>' : '<span class="fs_s text-layer_mediumEm nrn-owner-text"></span>') +
           '</div>'
           :
           '<div class="d_flex flex-d_column w_100% min-h_[calc(_100cqi_*_9_/_16_+_{lineHeights.base}_*_2_*_{fontSizes.l}_+_{sizes.base}_+_{sizes.x0_5}_+_{lineHeights.base}_*_{fontSizes.s}_+_{sizes.base}_+_{sizes.x3}_)]">' +
             '<div class="pos_relative nrn-thumb-anchor-wrap">' +
-              '<a href="' + watchUrl + '" class="hover:c_action.primaryAzure">' +
+              '<a href="' + attr(watchUrl) + '" class="hover:c_action.primaryAzure">' +
                 '<div class="pos_relative asp_16:9 bg-c_layer.surfaceHighEmBlack bdr_m ov_hidden content-visibility_auto contain_content w_100% min-w_100% [&_>_img]:obj-f_contain [&_>_img]:h_100%">' +
-                  '<img alt="" class="mx_auto bdr_s" loading="lazy" decoding="async" src="' + thumbUrl + '">' +
+                  '<img alt="" class="mx_auto bdr_s" loading="lazy" decoding="async" src="' + attr(thumbUrl) + '">' +
                   '<div class="pos_absolute bottom_x0_5 right_x0_5 z_forward p_x0_5 ff_metaNumber fs_s fw_bold lh_1 c_textOnLayer.highEmWhite bg-c_layer.surfaceOverlayBlack bdr_s">' +
                     '<time><span class="white-space_nowrap">' + formatSecondsAsDuration(item.duration) + '</span></time>' +
                   '</div>' +
                 '</div>' +
               '</a>' +
             '</div>' +
-            '<a href="' + watchUrl + '" class="hover:c_action.primaryAzure fs_l mt_x0_5 mb_base fw_bold lc_2 visited:text-layer_visited groupHover:text-layer_accentAzure [@container_(max-width:_320px)]:fs_base h_[calc({lineHeights.base}_*_2em)] nrn-title-anchor"></a>' +
+            '<a href="' + attr(watchUrl) + '" class="hover:c_action.primaryAzure fs_l mt_x0_5 mb_base fw_bold lc_2 visited:text-layer_visited groupHover:text-layer_accentAzure [@container_(max-width:_320px)]:fs_base h_[calc({lineHeights.base}_*_2em)] nrn-title-anchor"></a>' +
             '<div class="fs_s flex-wrap_wrap d_flex gap_base mb_base text-layer_lowEm [&_>_*]:d_flex [&_>_*]:ai_center [&_>_*]:gap_x0_5 [&_>_*]:lh_1 [&_>_*]:ff_metaNumber [&_>_*]:fs_s [&_>_*]:white-space_nowrap">' +
               '<time class="nrn-registered-at">' + formatRelativeOrDate(item.registeredAt) + '</time>' +
-              '<p>' + VIEW_ICON_SVG + '<span class="white-space_nowrap">' + view.toLocaleString() + '</span></p>' +
-              '<p>' + COMMENT_ICON_SVG + '<span class="white-space_nowrap">' + comment.toLocaleString() + '</span></p>' +
+              '<p>' + VIEW_ICON_SVG + '<span class="white-space_nowrap">' + formatCount(view) + '</span></p>' +
+              '<p>' + COMMENT_ICON_SVG + '<span class="white-space_nowrap">' + formatCount(comment) + '</span></p>' +
+              // List rows only, as on the site. Snapshot results have no like count.
+              (item.count?.like == null ? '' : '<p class="nrn-list-only">' + LIKE_ICON_SVG + '<span class="white-space_nowrap">' + formatCount(item.count.like) + '</span></p>') +
+              (item.count?.mylist == null ? '' : '<p class="nrn-list-only">' + MYLIST_ICON_SVG + '<span class="white-space_nowrap">' + formatCount(item.count.mylist) + '</span></p>') +
             '</div>' +
             (ownerUrl ?
-              '<a data-group-ignore="true" href="' + ownerUrl + '" class="hover:c_action.primaryAzure d_flex gap_x0_5 ai_center text-layer_mediumEm w_fit-content fs_base [@container_(max-width:_320px)]:fs_s">' +
-                '<img alt="" class="bdr_full ov_hidden contain_content_size w_x3 min-w_x3 h_x3" loading="lazy" decoding="async" src="' + ownerIcon + '">' +
+              '<a data-group-ignore="true" href="' + attr(ownerUrl) + '" class="hover:c_action.primaryAzure d_flex gap_x0_5 ai_center text-layer_mediumEm w_fit-content fs_base [@container_(max-width:_320px)]:fs_s">' +
+                '<img alt="" class="bdr_full ov_hidden contain_content_size w_x3 min-w_x3 h_x3" loading="lazy" decoding="async" src="' + attr(ownerIcon) + '">' +
                 '<p class="fw_bold lc_1"></p>' +
               '</a>' : '<span class="fs_base text-layer_mediumEm nrn-owner-text"></span>') +
           '</div>'
@@ -714,8 +724,8 @@
         }
         root.firstElementChild.classList.add("nrn-card-body")
         var description = doc.createElement("div")
-        description.className = "nrn-card-description"
-        description.textContent = item.description || ""
+        description.className = "nrn-card-description c_textOnLayer.lowEm"
+        description.textContent = item.description || item.shortDescription || ""
         titleA.after(description)
         this.resultLayout.add(root)
         if (!options.deferAppend) this._appendInjectedTile(root)
@@ -807,17 +817,19 @@
           if (searchBlock) searchBlock.after(bar.headerElem)
           else webHeader.append(bar.headerElem)
         }
-        if (bar.elem.isConnected) {
-          return;
-        }
+        // 161: 設定バーは画面に出さない（閲覧済み・投稿者の種類は設定画面、NG表示はヘッダーのメニューへ）。
+        // ヘッダーが無い画面（検索欄の無い画面・合成ページ）だけ、メニューのボタンを元の位置に置く。
+        if (webHeader || bar.headerElem?.isConnected) return;
+        const fallback = bar.headerElem
+        if (!fallback) return;
         const e = Array.from(this.doc.querySelectorAll('[aria-label="nicovideo-content"] section > div:first-of-type')).find(node => !node.closest('.nrn-parsed, [data-decoration-video-id], .nrn-movie-info-container, [data-anchor-detail="nicoad"]'));
         if (e) {
-          e.after(bar.elem);
+          e.after(fallback);
           return;
         }
         const header = this.doc.querySelector('[aria-label="nicovideo-content"] .grid-area_header');
-        if (header) header.append(bar.elem);
-        else this.doc.querySelector('[aria-label="nicovideo-content"]')?.prepend(bar.elem);
+        if (header) header.append(fallback);
+        else this.doc.querySelector('[aria-label="nicovideo-content"]')?.prepend(fallback);
       },
       parse(target) {
         if (!isTargetPage()) return [];
@@ -882,13 +894,14 @@
           }
           return ads.filter(e => e.movie.id && e.movie.title && !e.rootElem.classList.contains('nrn-parsed'));
         }
-        return Array.from(target.querySelectorAll('a[data-anchor-area]:is([href^="/watch/"],[href^="/shorts/"]):has(> div > p)'))
+        return Array.from(target.querySelectorAll('a[data-anchor-area]:is([href^="/watch/"],[href^="/shorts/"]):is(:has(> div > p), [data-anchor-detail="nicoad"])'))
           .map(function(item) {
             return {
               type: 'ads',
               movie: {
                 id: movieIdOf(item.href),
-                title: item.querySelector(':scope > div > p')?.lastChild?.textContent,
+                // List rows nest the title deeper than tiles.
+                title: (item.querySelector(':scope > div > p') || item.querySelector('p'))?.lastChild?.textContent,
               },
               rootElem: SearchPage.is(location)
                       ? item
@@ -903,7 +916,8 @@
         if (togglable) togglable.hidden = true
       },
       observeMutation(callback, refreshOwners) {
-        const transient = '[data-scope="presence"], [data-scope="tooltip"], video, canvas, .nrn-preview, .nrn-movie-info-container, .nrn-ng-reasons, .nrn-compact-owner'
+        // 161: このスクリプトの新しい部品（NGボタン・印・1行・メニュー・シート・お知らせ）も、ページの変化として扱わない
+        const transient = '[data-scope="presence"], [data-scope="tooltip"], video, canvas, .nrn-preview, .nrn-movie-info-container, .nrn-ng-reasons, .nrn-compact-owner, .nrn-cn-btn, .nrn-cn-hint, .nrn-cb-reason, .nrn-cb-selfad, .nrn-cb-info, [data-nrn-ui], .nrn-ui-toasts, #nrn-header-ng-menu'
         const ownerSelector = 'a[data-group-ignore="true"][data-anchor-area="main"]'
         const ownerRoots = new Set()
         // BRUSH-054A: the observer still watches the whole body (so a replaced
@@ -961,7 +975,8 @@
           }
           // BRUSH-066: the header can re-render and drop the bar.
           const bar = this.configBar
-          if (bar && (!bar.elem.isConnected || (bar.headerElem && !bar.headerElem.isConnected && this.doc.querySelector('header:has(form[role="search"])')))) parsePending = true
+          // 161: 設定バー本体はもう画面に出さないので、ヘッダーのボタンが消えたときだけ置き直す
+          if (bar && bar.headerElem && !bar.headerElem.isConnected) parsePending = true
           parsePending ||= relevant
           if ((!parsePending && !ownerRoots.size) || this._mutationFrame != null) return
           this._mutationFrame = nrnRequestFrame(() => {

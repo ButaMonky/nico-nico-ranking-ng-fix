@@ -12,7 +12,7 @@ const ranking = await readFile(new URL('../tests/fixtures/ranking-genre.html', i
 // Simulated site change: cards lose the attributes the script reads.
 const changed = ranking.replaceAll('data-decoration-video-id', 'data-video-card').replaceAll('data-anchor-area="main"', 'data-area="main"');
 const browser = await chromium.launch({headless:true, executablePath:process.env.NRN_BROWSER});
-const run = async (fixture, settings = {}) => {
+const run = async (fixture, settings = {}, later = null) => {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -26,6 +26,8 @@ const run = async (fixture, settings = {}) => {
   }, settings);
   await page.addScriptTag({content:source});
   await page.waitForTimeout(6800);
+  if (later) { assert.equal(await page.locator('#nrn-health-notice').count(), 0, 'first mismatch is rechecked before warning'); await page.evaluate(later); }
+  await page.waitForTimeout(3000);
   const notice = await page.evaluate(() => {
     const box = document.getElementById('nrn-health-notice');
     return box ? {ids:[...box.querySelectorAll('li')].map(li => li.dataset.healthId), title:box.querySelector('.nrn-health-title').textContent} : null;
@@ -40,6 +42,10 @@ try {
   assert.ok(bad.notice, 'changed markup: notice shown');
   assert.deepEqual(bad.notice.ids, ['cards']);
   assert.match(bad.notice.title, /仕様が変わった可能性/);
+  // Cards still being parsed at the first check: silent once the recheck passes.
+  const late = await run(changed, {}, () => document.querySelectorAll('a[href^="/watch/"],a[href^="/shorts/"]').forEach(a => a.remove()));
+  assert.equal(late.notice, null, 'mismatch gone at the recheck: no notice');
+  await late.page.close();
   // Close hides it for this tab session.
   await bad.page.evaluate(() => [...document.querySelectorAll('#nrn-health-notice button')].find(b => b.textContent === '閉じる').click());
   assert.equal(await bad.page.evaluate(() => !!document.getElementById('nrn-health-notice')), false);

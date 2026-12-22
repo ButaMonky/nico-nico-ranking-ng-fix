@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/data/source-plan.js
+  // 【役割】足りない項目をどの取得元（検索結果・getthumbinfo・Snapshot API など）から補うかを決める計画係。通信はしない。
+  // 【定義する名前】SourcePlan
+  // ────────────────────────────────────────────────────────────
 
   // Pure planner: decides which source should supply each missing field.
   // It never fetches, touches the DOM or mutates the movie. Callers own I/O.

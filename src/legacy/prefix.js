@@ -5,7 +5,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      160.41
+// @version      161.2
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -26,6 +26,13 @@
 // @homepageURL  https://github.com/ButaMonky/nico-nico-ranking-ng-fix
 // @supportURL   https://github.com/ButaMonky/nico-nico-ranking-ng-fix/issues
 // ==/UserScript==
+
+// ────────────────────────────────────────────────────────────
+// 【ファイル】src/legacy/prefix.js
+// 【役割】スクリプト全体の入口。ユーザースクリプトのメタデータ（@match・@grant・@version）と、全ファイルを包む即時関数の開始、CSV読み書き用の d3-dsv（設定のインポート/エクスポートで使用）、版番号 NRN_VERSION、コンソール出力の切り替えを置く。
+// 【定義する名前】NRN_VERSION, d3（csvParseRows など）, nrnSetConsoleConfig
+// 【注意】版を上げるときは @version と NRN_VERSION の2か所を変える（tests/baseline.test.mjs と CHANGELOG.md も）。
+// ────────────────────────────────────────────────────────────
 
 
 // https://d3js.org/d3-dsv/ Version 1.0.0. Copyright 2016 Mike Bostock.
@@ -202,11 +209,12 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var nrnConsoleConfig = null
-  var NRN_VERSION = '160.41'
+  var NRN_VERSION = '161.2'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
-  var nrnSetConsoleConfig = function(config) { nrnConsoleConfig = config }
+  // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
+  // （console.log などはすべて捨て、匿名診断 Diagnostics の報告だけが表に出る）。
+  var nrnSetConsoleConfig = function(_config) {}
   var console = (function(nativeConsole) {
     var local = {}
     ;['log', 'info', 'warn', 'error', 'table', 'group', 'groupCollapsed', 'groupEnd'].forEach(function(method) {

@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/data/owner-resolver.js
+  // 【役割】複数の取得元の投稿者情報に優先順位をつけて1つに決める。
+  // 【定義する名前】OwnerResolver
+  // ────────────────────────────────────────────────────────────
 
   // One place that states and applies the owner (投稿者) priority. Pure: it
   // never fetches; callers pass already-normalized OwnerEvidence owners.

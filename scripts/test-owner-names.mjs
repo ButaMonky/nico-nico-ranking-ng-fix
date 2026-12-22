@@ -31,7 +31,7 @@ try {
     owner.innerHTML='<img alt="(投稿者非公開)"><p>(投稿者非公開)</p>';watch.parentElement.append(owner);
    }
    window.detailCalls=0;window.ownerCalls=0;
-   window.GM_getValue=(k,d)=>({autoFillEnabled:false,autoFillAdMode:'none',openNewWindow:false,sessionDetailCacheEnabled:true,
+   window.GM_getValue=(k,d)=>({legacyInfoPaneEnabled:true,autoFillEnabled:false,autoFillAdMode:'none',openNewWindow:false,sessionDetailCacheEnabled:true,
     ngTags:nameOnly?'[]':'["unmatched"]',ngUserNames:nameOnly?'[]':'["restored"]'}[k]??d);
    window.GM_setValue=()=>{};
    window.GM_xmlhttpRequest=o=>{

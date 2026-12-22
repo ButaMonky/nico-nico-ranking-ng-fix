@@ -1,3 +1,8 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/data/owner-evidence.js
+  // 【役割】投稿者の手がかりを、その動画のカードや検索結果の範囲だけから集める（名前からの推測はしない）。
+  // 【定義する名前】OwnerEvidence
+  // ────────────────────────────────────────────────────────────
   // Search evidence is scoped to the exact video/card and never inferred from names.
   var OwnerEvidence = (function() {
     const injected = new WeakMap()

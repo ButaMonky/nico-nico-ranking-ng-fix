@@ -1,9 +1,12 @@
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/ui/settings-dialog.js
+  // 【役割】設定画面（iframe 内）。タブ、NG一覧の編集、自動継ぎ足し、表示、開発者・診断の各設定。HTMLとCSSは SRCDOC にまとめてある。
+  // 【定義する名前】ConfigDialog
+  // 【注意】NGルールの一覧は ng-rule-list.js、組み合わせNGの編集は rule-editor.js が担当する。
+  // ────────────────────────────────────────────────────────────
   var ConfigDialog = (function(_super) {
     var isValidStr = function(s) {
       return typeof s === 'string' && Boolean(s.trim().length)
-    }
-    var isPositiveInt = function(n) {
-      return Number.isSafeInteger(n) && n > 0
     }
     var initCheckbox = function(config, doc, name) {
       var b = doc.getElementById(name)
@@ -149,7 +152,14 @@
       initNumberInput(config, doc, 'autoFillMaxExtraPages', 0)
       initSelect(config, doc, 'autoFillInfoMode')
       initSelect(config, doc, 'autoFillAdMode')
-      initCheckbox(config, doc, 'selfAdWarningEnabled')
+      // 161: 新しい「見た目・操作」の選択肢。
+      initSelect(config, doc, 'visitedMovieViewMode')
+      initSelect(config, doc, 'ngHideStyle')
+      initSelect(config, doc, 'visibleContributorType')
+      initSelect(config, doc, 'cardInfoMode')
+      initSelect(config, doc, 'ngButtonMode')
+      initSelect(config, doc, 'selfAdMode')
+      initCheckbox(config, doc, 'legacyInfoPaneEnabled')
       initCheckbox(config, doc, 'hoverPreviewEnabled')
       initNumberInput(config, doc, 'thumbInfoConcurrency', 1, 20)
       initCheckbox(config, doc, 'developerMode')
@@ -210,6 +220,8 @@
       this._on('removeAllButton', 'click', updateButtonsDisabled)
       this._initAdvancedNgRuleBuilder()
       this.ruleList = NgRuleList.mount(this)
+      // 161: ホーム・画面ごとの設定・NGを使わない検索
+      this.settingsPages = typeof SettingsPages !== 'undefined' ? SettingsPages.mount(doc, config) : null
     }
     ConfigDialog.prototype = createObject(_super.prototype, {
       _e(id) { return this.doc.getElementById(id) },
@@ -554,9 +566,10 @@
   html, body { margin:0; min-height:100%; font-family: -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; color:var(--text); background:transparent; }
   body { display:flex; align-items:center; justify-content:center; padding:24px; }
   .dialog {
-    width:min(920px, calc(100vw - 32px));
+    width:min(1120px, calc(100vw - 32px));
+    height:calc(100vh - 32px); display:flex; flex-direction:column;
     max-height:calc(100vh - 32px);
-    overflow:auto;
+    overflow:hidden;
     background:var(--bg);
     border:1px solid var(--line);
     border-radius:16px;
@@ -572,21 +585,48 @@
   }
   .title { font-size:18px; font-weight:700; }
   .subtitle { color:var(--muted); font-size:12px; margin-top:2px; }
-  .tabbar {
-    position:sticky; top:65px; z-index:4;
-    display:flex; gap:6px; padding:10px 16px;
-    overflow-x:auto; background:color-mix(in srgb, var(--bg) 94%, transparent);
-    backdrop-filter:blur(10px); border-bottom:1px solid var(--line);
-  }
-  .tabButton {
-    white-space:nowrap; border-radius:999px; padding:7px 12px; font-size:13px;
-  }
-  .tabButton.active {
-    background:var(--accent); color:#fff; border-color:var(--accent); font-weight:700;
-  }
+  .header .title { width:190px; flex:none; }
+  .searchBox { flex:1; max-width:460px; display:flex; align-items:center; gap:8px; height:38px; padding:0 12px; border-radius:19px; background:var(--panel2); border:1px solid var(--line); color:var(--muted); }
+  .searchBox input { flex:1; border:0; background:transparent; color:var(--text); font:inherit; font-size:13px; outline:none; }
+  .savedNote { margin-left:auto; font-size:12px; color:var(--ok); white-space:nowrap; }
+  .layout { flex:1; min-height:0; display:flex; }
+  .tabbar { width:216px; flex:none; display:flex; flex-direction:column; gap:2px; padding:12px; border-right:1px solid var(--line); background:var(--panel); overflow:auto; }
+  .tabButton { display:flex; align-items:center; gap:10px; width:100%; height:40px; padding:0 12px; border:0; border-radius:8px; background:transparent; color:var(--text); font-size:14px; text-align:left; white-space:nowrap; }
+  .tabButton svg { color:var(--muted); flex:none; }
+  .tabButton:hover { background:var(--panel2); }
+  .tabButton.active { background:var(--accent-soft); color:var(--accent); font-weight:700; }
+  .tabButton.active svg { color:var(--accent); }
+  .tabButton.sub { height:32px; font-size:12px; color:var(--muted); padding-left:40px; }
+  .navCount { margin-left:auto; font-size:12px; color:var(--muted); font-weight:400; }
+  .navFoot { margin-top:auto; padding:10px 12px; border-radius:8px; background:var(--panel2); font-size:12px; color:var(--muted); line-height:1.6; }
   [data-tab-panel] { display:none; }
-  [data-tab-panel].active { display:block; }
-  .content { padding:16px; display:grid; gap:12px; }
+  [data-tab-panel].active { display:grid; gap:12px; }
+  .content { flex:1; min-width:0; overflow:auto; padding:18px 24px; display:grid; gap:12px; align-content:start; }
+  .pageHead h2 { margin:0; font-size:20px; }
+  .pageHead p { margin:4px 0 0; font-size:13px; color:var(--muted); }
+  .searching [data-tab-panel] { display:grid; gap:12px; }
+  .searching .pageHead, .searching [data-search-hidden] { display:none !important; }
+  .newBadge { display:inline-flex; align-items:center; height:18px; padding:0 6px; border-radius:4px; background:#d1460f; color:#fff; font-size:11px; font-weight:700; }
+  .homeStats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+  .homeStat { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+  .homeStat b { display:block; font-size:24px; }
+  .homeStat span { font-size:12px; color:var(--muted); }
+  .homeGrid { display:grid; grid-template-columns:minmax(0,1fr) 400px; gap:12px; align-items:start; }
+  .switchRow { display:flex; align-items:center; gap:12px; padding:12px 0; border-top:1px solid var(--line); }
+  .switchRow:first-child { border-top:0; }
+  .switchRow > div { flex:1; }
+  .switchRow small { display:block; margin-top:2px; }
+  .switch { appearance:none; width:40px; height:24px; border-radius:12px; background:#c3c9d0; position:relative; cursor:pointer; flex:none; border:0; margin:0; }
+  .switch::after { content:''; position:absolute; top:2px; left:2px; width:20px; height:20px; border-radius:10px; background:#fff; transition:left .15s; }
+  .switch:checked { background:var(--accent); }
+  .switch:checked::after { left:18px; }
+  .effRow { display:flex; align-items:center; gap:10px; padding:7px 0; border-top:1px solid var(--line); font-size:13px; }
+  .effRow .bar { width:120px; height:8px; border-radius:4px; background:var(--panel2); overflow:hidden; }
+  .effRow .bar i { display:block; height:8px; background:var(--accent); }
+  .matrix { width:100%; border-collapse:collapse; }
+  .matrix th, .matrix td { padding:9px 8px; border-bottom:1px solid var(--line); font-size:13px; text-align:center; }
+  .matrix th:first-child { text-align:left; }
+  @media(max-width:760px){ .tabbar{width:64px;} .tabButton span:not(.navCount){display:none;} .homeGrid,.homeStats{grid-template-columns:1fr;} }
   details.card, .card {
     background:var(--panel);
     border:1px solid var(--line);
@@ -742,7 +782,7 @@
     .logicConditionRow .logicOperator,
     .logicConditionRow .logicValue { grid-column:3 / 5; }
   }
-  @media(max-width:700px){ .grid2{grid-template-columns:1fr;} body{padding:8px;} .dialog{width:100%;max-height:calc(100vh - 16px);} }
+  @media(max-width:700px){ .grid2{grid-template-columns:1fr;} body{padding:8px;} .dialog{width:100%;height:calc(100vh - 16px);max-height:calc(100vh - 16px);} }
   input[type=number], select, textarea {
     background:var(--panel2); color:var(--text); border:1px solid var(--line); border-radius:7px;
     padding:6px 8px; font:inherit;
@@ -770,20 +810,24 @@
 </style></head><body>
   <div class=dialog>
     <div class=header>
-      <div><div class=title>Nico Nico Ranking NG</div><div class=subtitle>フィルター・自動継ぎ足し・診断設定</div></div>
+      <div class=title>NGスクリプトの設定</div>
+      <label class=searchBox><svg viewBox="0 0 24 24" width=16 height=16 fill=none stroke=currentColor stroke-width=2 stroke-linecap=round aria-hidden=true><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg><input type=search id=settingsSearch placeholder="設定を検索（例：閲覧済み、目標件数、自演広告）" aria-label="設定を検索"></label>
+      <span class=savedNote>変更はすぐ保存</span>
       <input class=primary type=button value="閉じる" id=closeButton>
     </div>
-    <div class=tabbar role=tablist>
-      <button class="tabButton active" type=button data-tab=rules>NGルール</button>
-      <button class=tabButton type=button data-tab=filter>詳しいNG設定</button>
-      <button class=tabButton type=button data-tab=autofill>自動継ぎ足し</button>
-      <button class=tabButton type=button data-tab=display>表示・操作</button>
-      <button class=tabButton type=button data-tab=developer>開発者・診断</button>
-      <button class=tabButton type=button data-tab=data>データ管理</button>
-    </div>
-    <div class=content>
-      <div data-tab-panel=rules class=active><div id=ngRuleListHost></div></div>
-      <div data-tab-panel=filter><details class=card open>
+    <div class=layout>
+      <nav class=tabbar role=tablist aria-label="設定の分類"><button class="tabButton active" type=button data-tab=home><svg viewBox="0 0 24 24" width=18 height=18 fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round aria-hidden=true><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></svg><span>ホーム</span></button><button class="tabButton" type=button data-tab=rules><svg viewBox="0 0 24 24" width=18 height=18 fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round aria-hidden=true><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>NGルール</span><span id=navRuleCount class=navCount></span></button><button class="tabButton sub" type=button data-tab=filter><span>└ 詳しい編集</span></button><button class="tabButton" type=button data-tab=display><svg viewBox="0 0 24 24" width=18 height=18 fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round aria-hidden=true><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>見た目・操作</span></button><button class="tabButton" type=button data-tab=autofill><svg viewBox="0 0 24 24" width=18 height=18 fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round aria-hidden=true><path d="M12 5v14M5 12h14"/></svg><span>自動で補充</span></button><button class="tabButton" type=button data-tab=screens><svg viewBox="0 0 24 24" width=18 height=18 fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round aria-hidden=true><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg><span>画面ごとの設定</span></button><button class="tabButton" type=button data-tab=data><svg viewBox="0 0 24 24" width=18 height=18 fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round aria-hidden=true><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/></svg><span>記憶とデータ</span></button><button class="tabButton" type=button data-tab=developer><svg viewBox="0 0 24 24" width=18 height=18 fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round aria-hidden=true><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg><span>詳しい設定</span></button><div class=navFoot>版 <span id=navVersion></span><br>Escキーで閉じる</div></nav>
+      <div class=content>
+      <section data-tab-panel=home class=active><div class=pageHead><h2>ホーム</h2><p>いま開いているページの状況と、よく使う操作</p></div>
+      <div id=homeHost></div>
+      </section>
+      <section data-tab-panel=rules><div class=pageHead><h2>NGルール</h2><p>すべてのNGを1つの一覧で</p></div>
+      <div id=ngRuleListHost></div>
+        <div class=card style="padding:12px 16px;display:flex;align-items:center;gap:12px"><span class=muted style="flex:1">条件の組み合わせを細かく編集したり、以前の一覧で直接編集したりするときは</span><button type=button data-goto=filter>詳しい編集を開く</button></div>
+      </section>
+      <section data-tab-panel=filter><div class=pageHead><h2>詳しい編集</h2><p>条件の組み合わせ・以前の一覧</p></div>
+      <div class=row><button type=button data-goto=rules>← NGルールの一覧へ戻る</button></div>
+      <details class=card open>
         <summary>NGリスト</summary>
         <div class=sectionBody>
           <div class=row><label>種類 <select id=target>
@@ -807,7 +851,6 @@
       <details class=card open>
         <summary>NG判定</summary>
         <div class=sectionBody>
-          <div class=row><label><input type=checkbox id=unknownContributorMovieVisible>削除された投稿者の動画を表示する</label></div>
           <div class=row><label><input type=checkbox id=addToNgLockedTags>ロックタグを[+]で登録するとき「NGタグ(ロック)」へ追加</label></div>
           <div class=row><label><input type=checkbox id=ngLockedTagCountEnabled>🔒 タグロックが <input type=number id=ngLockedTagCountThreshold min=1 max=11> 個以上ならNG</label><span class=pill>1～11</span></div>
           <div class=hint>従来の単独NG条件です。「ロックタグ11個だけでは正常動画も巻き込む」場合は、下の複合NGルールを使うと条件をANDで組み合わせられます。</div>
@@ -832,31 +875,64 @@
           </div>
           <div id=advancedRuleList class=advancedRuleList></div>
         </div>
-      </details></div>
-
-      <div data-tab-panel=autofill><details class=card open>
-        <summary>自動継ぎ足し</summary>
+      </details>
+      </section>
+      <section data-tab-panel=display><div class=pageHead><h2>見た目・操作</h2><p>カードの見え方と操作方法</p></div>
+      <details class=card open>
+        <summary>隠した動画・見たことがある動画</summary>
         <div class=sectionBody>
-          <div class=row><label><input type=checkbox id=autoFillEnabled>表示動画数が目標に達するまで自動追加</label></div>
+          <div class=row data-keywords="NG 隠し方 ぼかし 薄く 印 縮小 非表示"><label>NG動画の隠し方 <select id=ngHideStyle><option value=hide>非表示</option><option value=reduce>縮小</option><option value=blur>ぼかし（触れると見える）</option><option value=faded>薄く</option><option value=mark>印だけ</option></select></label></div>
+          <div class=hint>ルールごとの隠し方は「NGルール」の各行の「詳細」で変えられます。非表示以外では、隠した動画も一覧に残ります（補充はしません）。</div>
+          <div class=row data-keywords="閲覧済み 視聴済み 見た 縮小"><label>見たことがある動画 <select id=visitedMovieViewMode><option value=doNothing>普通に表示</option><option value=reduce>縮小</option><option value=hide>非表示</option></select></label></div>
+          <div class=row data-keywords="ユーザー チャンネル 投稿者"><label>表示する投稿者の種類 <select id=visibleContributorType><option value=all>すべて</option><option value=user>ユーザーだけ</option><option value=channel>チャンネルだけ</option></select></label></div>
+          <div class=row><label><input type=checkbox id=unknownContributorMovieVisible>投稿者が分からない（削除された）動画を表示する</label></div>
+        </div>
+      </details>
+      <details class=card open>
+        <summary>カードと操作</summary>
+        <div class=sectionBody>
+          <div class=row data-keywords="情報欄 タグ ロック数 1行 再生数"><label>カードの下に出す情報 <select id=cardInfoMode><option value=auto>自動（使っているNG条件に関係する数字）</option><option value=none>出さない</option><option value=tags>タグも出す</option></select></label><span class=newBadge>新しい</span></div>
+          <div class=row data-keywords="NGボタン キーボード N 操作"><label>カードのNGボタン <select id=ngButtonMode><option value=hover>マウスを乗せたとき</option><option value=always>常に出す</option><option value=off>出さない（Nキーと▼メニューのみ）</option></select></label><span class=newBadge>新しい</span></div>
+          <div class=row data-keywords="自演広告 ニコニ広告 広告者 警告"><label>自演広告の疑い <select id=selfAdMode><option value=off>何もしない</option><option value=mark>印を付ける</option><option value=ng>NGにする</option></select></label><span class=newBadge>新しい</span></div>
+            <div class=hint>広告の見た目と広告者照合は別の通信です。「追加動画の広告」をOFFにしても、警告や広告関連の複合NGが有効なら広告者照合は行います。広告通信は全体で最大4件同時。広告者は最大100件を取得し、上限到達・取得失敗時は判定を保留します。</div>
+            <div class=row><label><input type=checkbox id=hoverPreviewEnabled>追加カードのホバープレビュー（試験機能）</label></div>
+        </div>
+      </details>
+      <details class=card open>
+        <summary>画面の色とリンク</summary>
+        <div class=sectionBody>
+          <div class=row><label>スクリプトの画面の色
+            <select id=detailUiTheme>
+              <option value=auto>自動（ニコニコ画面に合わせる・推奨）</option>
+              <option value=light>ライト</option>
+              <option value=dark>ダーク（低コントラスト）</option>
+            </select>
+          </label></div>
+          <div class=hint>「自動」はニコニコ画面の実際の背景色を見てライト/ダークを判定します。ダーク配色は真っ黒・真っ白を避け、暗い青灰色の背景と少し抑えた文字色にして長時間見ても眩しすぎない配色にしています。</div>
+          <div class=row><label><input type=checkbox id=openNewWindow>動画を新しいタブで開く</label></div>
+        </div>
+      </details>
+      </section>
+      <section data-tab-panel=autofill><div class=pageHead><h2>自動で補充</h2><p>NGで減った分を次のページから補います</p></div>
+      <details class=card open>
+        <summary>補充のしかた</summary>
+        <div class=sectionBody>
+          <div class=row><label><input type=checkbox id=autoFillEnabled>自動で補充する（NGで減った分を次のページから補う）</label></div>
           <div class=grid2>
-            <div class=row><label>正常な動画がこの数になるまで補充 <input type=number id=autoFillTargetCount min=1> 件</label></div>
-            <div class=row><label>追加取得上限 <input type=number id=autoFillMaxExtraPages min=0> 単位</label><small>0=無制限</small></div>
+            <div class=row><label>通常の動画がこの数になるまで補充 <input type=number id=autoFillTargetCount min=1> 件</label></div>
+            <div class=row><label>先読みの上限 <input type=number id=autoFillMaxExtraPages min=0> 単位</label><small>0=無制限</small></div>
           </div>
-          <div class=row stack><label>候補取得方式
+          <div class=row stack><label>候補の集め方
             <select id=autoFillInfoMode>
               <option value=legacy>従来方式（ページHTML＋詳細情報）</option>
               <option value=hybrid>API併用（検索API＋完全NG判定）</option>
               <option value=snapshot>API高速（API事前NG＋必要分だけ完全判定）</option>
             </select></label>
           </div>
+          <div class=sectionTitle>右下の表示とページ番号</div>
           <div class=grid2>
-            <div class=row><label>詳細情報の同時取得 <input type=number id=thumbInfoConcurrency min=1 max=20> 件</label></div>
-            <div class=row><label>1回の詳細判定上限 <input type=number id=autoFillDetailBatchMax min=8 max=100> 件</label></div>
-          </div>
-          <div class=sectionTitle>表示とページ移動</div>
-          <div class=grid2>
-            <div class=row><label>右下ステータス
-              <select id=statusPanelMode><option value=compact>コンパクト</option><option value=detailed>詳細</option><option value=hidden>非表示</option></select>
+            <div class=row><label>右下の進み具合
+              <select id=statusPanelMode><option value=compact>1行（押すと詳しく）</option><option value=detailed>最初から詳しく</option><option value=hidden>出さない</option></select>
             </label></div>
             <div class=row><label>ページ番号の扱い
               <select id=autoFillPagerMode>
@@ -867,28 +943,100 @@
             </label></div>
             <div class=row><label>取得済み範囲の後に表示 <input type=number id=pagerPreviewCount min=0 max=6> ページ（標準 2）</label></div>
             <div class=row><label><input type=checkbox id=statusAnimationEnabled>処理中ステータスをアニメーション表示</label></div>
-            <div class=row><label><input type=checkbox id=siteHealthNoticeEnabled>ニコニコの仕様変更の可能性を知らせる</label></div>
           </div>
-          <div class=hint>取得方式の変更は、次の検索移動または再読み込みから反映されます。API高速でもタグロック・複合NGなどの詳細判定は省略しません。追加取得上限は、従来方式ではHTMLのページ数、API方式では最大100件の取得回数です。</div>
-          <div class=sectionTitle>通信・キャッシュ</div>
+          <div class=hint>取得方式の変更は、次の検索移動または再読み込みから反映されます。API高速でもタグロック・複合NGなどの詳細判定は省略しません。追加取得上限は、従来方式ではHTMLのページ数、API方式では最大100件の取得回数です。</div>          <div class=hint>APIが現在の検索条件・並びを再現できない場合は自動で従来方式へ戻ります。🔒 タグロック数NGは完全判定が必要です。採用率が低くても異常とは扱いません。SPA対応がOFFのときはページ番号を「取得済み範囲＋未取得の番号＋最終ページ」に整理できます。ONでは元の番号を保ちます。詳細キャッシュは同一タブの再読み込みを跨いで再利用し、保存するのはタグ・ロック状態・投稿者などの詳細情報です。NG設定変更時は保存済みの最終判定を使わず、現在の設定で再判定します。</div>
+        </div>
+      </details>
+      <details class=card open>
+        <summary>追加した動画の広告</summary>
+        <div class=sectionBody>
+            <div class=row><label>追加動画のニコニコ広告
+              <select id=autoFillAdMode><option value=all>候補すべて取得</option><option value=visible>表示動画のみ（推奨）</option><option value=none>取得しない</option></select>
+            </label></div>
+        </div>
+      </details>
+      </section>
+      <section data-tab-panel=screens><div class=pageHead><h2>画面ごとの設定</h2><p>ランキング・検索・タグ検索などで使い分け</p></div>
+      <details class=card open>
+        <summary>画面ごとにNGと補充を使うか</summary>
+        <div class=sectionBody>
+          <div class=hint>ふだんは全体の設定が使われます。ここで外した画面では、その機能を使いません。ランキングでは補充はしません。</div>
+          <div id=screenMatrixHost></div>
+        </div>
+      </details>
+      <details class=card open>
+        <summary>NGを使わない検索</summary>
+        <div class=sectionBody>
+          <div class=hint>ヘッダーの「NG ○件」メニューの「この検索ではNGを使わない」で追加されます。</div>
+          <div id=ngDisabledSearchHost></div>
+        </div>
+      </details>
+      <details class=card open>
+        <summary>検索ごとの補充数</summary>
+        <div class=sectionBody>
+          <div class=hint data-keywords="補充 件数 目標 検索ごと">決まった検索だけ補充する数を変えられます。ここにない検索は「自動で補充」の数を使います。</div>
+          <div id=searchTargetHost></div>
+        </div>
+      </details>
+      </section>
+      <section data-tab-panel=data><div class=pageHead><h2>記憶とデータ</h2><p>NGの記憶・書き出しと読み込み</p></div>
+      <details class=card open>
+        <summary>記憶</summary>
+        <div class=sectionBody>
           <div class=grid2>
             <div class=row><label><input type=checkbox id=sessionDetailCacheEnabled>同一タブ内の動画詳細を再利用する</label></div>
             <div class=row><label>キャッシュ保持時間 <input type=number id=sessionDetailCacheTtlMinutes min=1 max=1440> 分</label></div>
             <div class=row><label>キャッシュ最大件数 <input type=number id=sessionDetailCacheMaxEntries min=100 max=4000> 件</label></div>
             <div class=row><label><input type=checkbox id=ngVerdictCacheEnabled>NGになった動画を記憶して次回すぐ非表示</label></div>
             <div class=row><button type=button id=ngVerdictCacheClearButton>NG記憶を消去</button> <span id=ngVerdictCacheCount></span></div>
-            <div class=row><label>追加動画のニコニコ広告
-              <select id=autoFillAdMode><option value=all>候補すべて取得</option><option value=visible>表示動画のみ（推奨）</option><option value=none>取得しない</option></select>
-            </label></div>
-            <div class=row><label><input type=checkbox id=selfAdWarningEnabled>自演広告の可能性を警告する（実験的）</label></div>
-            <div class=row><label><input type=checkbox id=hoverPreviewEnabled>追加カードのホバープレビュー（試験機能）</label></div>
-            <div class=hint>広告の見た目と広告者照合は別の通信です。「追加動画の広告」をOFFにしても、警告や広告関連の複合NGが有効なら広告者照合は行います。広告通信は全体で最大4件同時。広告者は最大100件を取得し、上限到達・取得失敗時は判定を保留します。</div>
+          
           </div>
-          <div class=hint>APIが現在の検索条件・並びを再現できない場合は自動で従来方式へ戻ります。🔒 タグロック数NGは完全判定が必要です。採用率が低くても異常とは扱いません。SPA対応がOFFのときはページ番号を「取得済み範囲＋未取得の番号＋最終ページ」に整理できます。ONでは元の番号を保ちます。詳細キャッシュは同一タブの再読み込みを跨いで再利用し、保存するのはタグ・ロック状態・投稿者などの詳細情報です。NG設定変更時は保存済みの最終判定を使わず、現在の設定で再判定します。</div>
         </div>
-      </details></div>
-
-      <div data-tab-panel=developer><details class=card open>
+      </details>
+      <details class=card open>
+        <summary>まるごと保存・復元</summary>
+        <div class=sectionBody>
+          <div class=hint data-keywords="バックアップ 書き出し 読み込み 復元 初期化 JSON">NGルール・例外・ルールごとの設定・画面ごとの設定をまとめて1つのファイルにします。視聴済みの一覧とNG記憶は入りません。</div>
+          <div id=backupHost></div>
+        </div>
+      </details>
+      <details class=card>
+        <summary>以前の形式（CSV）で書き出し・読み込み</summary>
+        <div class=sectionBody>
+          <div class=row><label><input id=exportVisibleCheckbox type=checkbox>エクスポートを表示</label></div>
+          <div id=exportContainer class=isHidden>
+            <div class=row><label><input id=exportNgMovieIdCheckbox type=checkbox checked>動画ID</label><label><input id=exportNgTitleCheckbox type=checkbox checked>タイトル</label><label><input id=exportNgTagCheckbox type=checkbox checked>タグ</label><label><input id=exportNgUserIdCheckbox type=checkbox checked>ユーザーID</label><label><input id=exportNgUserNameCheckbox type=checkbox checked>ユーザー名</label><label><input id=exportNgChannelIdCheckbox type=checkbox checked>チャンネルID</label><label><input id=exportVisitedMovieIdCheckbox type=checkbox checked>閲覧済み</label></div>
+            <div class=row><input type=button id=exportButton value=エクスポート></div><textarea id=exportTextarea rows=4></textarea>
+          </div>
+          <div class=row><label><input id=importVisibleCheckbox type=checkbox>インポートを表示</label></div>
+          <div id=importContainer class=isHidden><textarea id=importTextarea rows=4></textarea><div class=row><input type=button id=importButton value=インポート></div></div>
+        </div>
+      </details>
+      </section>
+      <section data-tab-panel=developer><div class=pageHead><h2>詳しい設定</h2><p>通信・診断など上級者向け</p></div>
+      <details class=card open>
+        <summary>通信と判定</summary>
+        <div class=sectionBody>
+          <div class=grid2>
+            <div class=row><label>詳細情報の同時取得 <input type=number id=thumbInfoConcurrency min=1 max=20> 件</label></div>
+            <div class=row><label>1回の詳細判定上限 <input type=number id=autoFillDetailBatchMax min=8 max=100> 件</label></div>
+          </div>
+          <div class=row><label><input type=checkbox id=useGetThumbInfo>動画詳細情報を取得する</label></div>
+          <div class=row><label><input type=checkbox id=spaNavigationFix>SPA移動に合わせてNG判定を更新する（推奨）</label></div>
+          <div class=hint>タグ・検索語・ページ番号・並び順・絞り込みを変えたとき、画面を再読み込みせず新しい検索結果のNG判定を開始します。「戻る・進む」にも対応します。ページ番号の範囲圧縮は、サイトのSPA移動機能を利用できる場合に働きます。未表示の候補が残るページは飛ばしません。</div>
+            <div class=row><label><input type=checkbox id=siteHealthNoticeEnabled>ニコニコの仕様変更の可能性を知らせる</label></div>
+        </div>
+      </details>
+      <details class=card>
+        <summary>以前の表示（情報欄）</summary>
+        <div class=sectionBody>
+          <div class=row data-keywords="▼ 情報欄 タグ一覧 以前"><label><input type=checkbox id=legacyInfoPaneEnabled>以前の情報欄（カード下の▼、マウスを乗せると出る帯）も使う</label></div>
+          <div class=hint>新しい表示（NGボタン・カード下の1行・理由の印）とあわせて、以前のカード下の「▼」と情報欄を出します。</div>
+          <div class=row><label><input type=checkbox id=movieInfoTogglable>タグ・ユーザー・チャンネルの表示切替</label></div>
+          <div class=row><label><input type=checkbox id=descriptionTogglable>動画説明の表示切替</label></div>
+        </div>
+      </details>
+      <details class=card open>
         <summary>開発者・診断</summary>
         <div class=sectionBody>
           <div class=row><input class=primary type=button id=copyAnonymousDiagnostics value="匿名診断をコピー"></div>
@@ -907,54 +1055,54 @@
           <div class=row><input type=button id=runDeveloperDiagnostics value="追加通信を伴う比較診断"></div>
           <div id=developerDiagnosticStatus class=statusNote>開発者モードをONにするとページ初期化後にも自動実行します。</div>
         </div>
-      </details></div>
-
-      <div data-tab-panel=display><details class=card open>
-        <summary>表示・操作</summary>
-        <div class=sectionBody>
-          <div class=row><label>スクリプトUIの配色
-            <select id=detailUiTheme>
-              <option value=auto>自動（ニコニコ画面に合わせる・推奨）</option>
-              <option value=light>ライト</option>
-              <option value=dark>ダーク（低コントラスト）</option>
-            </select>
-          </label></div>
-          <div class=hint>「自動」はニコニコ画面の実際の背景色を見てライト/ダークを判定します。ダーク配色は真っ黒・真っ白を避け、暗い青灰色の背景と少し抑えた文字色にして長時間見ても眩しすぎない配色にしています。</div>
-          <div class=row><label><input type=checkbox id=openNewWindow>動画を新しいタブで開く</label></div>
-          <div class=row><label><input type=checkbox id=spaNavigationFix>SPA移動に合わせてNG判定を更新する（推奨）</label></div>
-          <div class=hint>タグ・検索語・ページ番号・並び順・絞り込みを変えたとき、画面を再読み込みせず新しい検索結果のNG判定を開始します。「戻る・進む」にも対応します。ページ番号の範囲圧縮は、サイトのSPA移動機能を利用できる場合に働きます。未表示の候補が残るページは飛ばしません。</div>
-          <div class=row><label><input type=checkbox id=useGetThumbInfo>動画詳細情報を取得する</label></div>
-          <div class=row><label><input type=checkbox id=movieInfoTogglable>タグ・ユーザー・チャンネルの表示切替</label></div>
-          <div class=row><label><input type=checkbox id=descriptionTogglable>動画説明の表示切替</label></div>
-        </div>
-      </details></div>
-
-      <div data-tab-panel=data><details class=card open>
-        <summary>インポート・エクスポート</summary>
-        <div class=sectionBody>
-          <div class=row><label><input id=exportVisibleCheckbox type=checkbox>エクスポートを表示</label></div>
-          <div id=exportContainer class=isHidden>
-            <div class=row><label><input id=exportNgMovieIdCheckbox type=checkbox checked>動画ID</label><label><input id=exportNgTitleCheckbox type=checkbox checked>タイトル</label><label><input id=exportNgTagCheckbox type=checkbox checked>タグ</label><label><input id=exportNgUserIdCheckbox type=checkbox checked>ユーザーID</label><label><input id=exportNgUserNameCheckbox type=checkbox checked>ユーザー名</label><label><input id=exportNgChannelIdCheckbox type=checkbox checked>チャンネルID</label><label><input id=exportVisitedMovieIdCheckbox type=checkbox checked>閲覧済み</label></div>
-            <div class=row><input type=button id=exportButton value=エクスポート></div><textarea id=exportTextarea rows=4></textarea>
-          </div>
-          <div class=row><label><input id=importVisibleCheckbox type=checkbox>インポートを表示</label></div>
-          <div id=importContainer class=isHidden><textarea id=importTextarea rows=4></textarea><div class=row><input type=button id=importButton value=インポート></div></div>
-        </div>
-      </details></div>
+      </details>
+      </section>
+        <div id=searchEmpty class="statusNote isHidden">見つかりませんでした。別の言葉で試してください。</div>
+      </div>
     </div>
-    <div class=footer><small>設定は変更時に保存されます。Escキーでも閉じられます。</small><small>Nico Nico Ranking NG</small></div>
   </div>
 <script>
 (function(){
   var buttons = Array.from(document.querySelectorAll('.tabButton'));
   var panels = Array.from(document.querySelectorAll('[data-tab-panel]'));
+  var search = document.getElementById('settingsSearch');
   function activate(name) {
+    if (search && search.value) { search.value = ''; runSearch(); }
     buttons.forEach(function(b){ b.classList.toggle('active', b.dataset.tab === name); });
     panels.forEach(function(p){ p.classList.toggle('active', p.dataset.tabPanel === name); });
+    var content = document.querySelector('.content'); if (content) content.scrollTop = 0;
   }
+  window.nrnSettingsShow = activate;
   buttons.forEach(function(b){
     b.addEventListener('click', function(){ activate(b.dataset.tab); });
   });
+  document.addEventListener('click', function(e) {
+    var go = e.target.closest && e.target.closest('[data-goto]');
+    if (go) activate(go.dataset.goto);
+  });
+  // 設定の検索: 項目（.row）と説明（.hint）を言葉で絞り込み、全ページから表示する。
+  function runSearch() {
+    var q = (search.value || '').trim().toLowerCase();
+    var root = document.querySelector('.dialog');
+    root.classList.toggle('searching', Boolean(q));
+    var any = false;
+    document.querySelectorAll('[data-search-hidden]').forEach(function(el){ el.removeAttribute('data-search-hidden'); });
+    if (q) {
+      document.querySelectorAll('[data-tab-panel] .row, [data-tab-panel] .hint, [data-tab-panel] .switchRow').forEach(function(el) {
+        var text = (el.textContent + ' ' + (el.title || '') + ' ' + (el.dataset.keywords || '')).toLowerCase();
+        if (text.indexOf(q) < 0) el.setAttribute('data-search-hidden', '');
+        else any = true;
+      });
+      document.querySelectorAll('[data-tab-panel] details.card, [data-tab-panel] > .card').forEach(function(card) {
+        var visible = card.querySelector('.row:not([data-search-hidden]), .hint:not([data-search-hidden]), .switchRow:not([data-search-hidden])');
+        if (!visible) card.setAttribute('data-search-hidden', ''); else card.open = true;
+      });
+      ['homeHost','ngRuleListHost'].forEach(function(id){ var el = document.getElementById(id); if (el) el.setAttribute('data-search-hidden',''); });
+    }
+    var empty = document.getElementById('searchEmpty');
+    if (empty) empty.classList.toggle('isHidden', !q || any);
+  }
+  if (search) search.addEventListener('input', runSearch);
 
   var help = {
     autoFillEnabled: 'NGで減った分を、次のページから自動で補います。OFFでは現在のページだけをNG判定します。',
