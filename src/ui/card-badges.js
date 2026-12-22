@@ -22,7 +22,7 @@
 /* タグロック数は投稿者名の隣。投稿者の行を横並びにして、ほかの行は1行ずつ使う。 */
 .nrn-cb-ownerline { display:flex !important; flex-flow:row wrap !important; align-items:center !important; align-content:flex-start !important; justify-content:flex-start !important; column-gap:8px; min-width:0; }
 .nrn-cb-ownerline > * { flex:0 0 100%; min-width:0; }
-.nrn-cb-ownerline > :is(a[href*="/user/"], a[href*="/channel/"], .nrn-owner-text) { flex:0 1 auto; max-width:calc(100% - 72px); }
+.nrn-cb-ownerline > :is(a[href*="/user/"], a[href*="/channel/"], .nrn-owner-text) { flex:0 1 auto; max-width:max(96px, calc(100% - 140px)); }
 .nrn-cb-ownerline > .nrn-cb-info { flex:0 1 auto; max-width:100%; margin-top:0; }
 .nrn-cb-chip { display:inline-flex; align-items:center; gap:3px; height:20px; padding:0 6px; border-radius:4px; background:var(--nrn-ui-bg2); color:var(--nrn-ui-text); font-size:11px; white-space:nowrap; }
 .nrn-cb-chip.lock { background:var(--nrn-ui-ng-soft); color:var(--nrn-ui-ng); font-weight:700; }
@@ -257,5 +257,5 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       set.add(id)
       config.ngPeekReason.emit('changed', config.ngPeekReason.value)
     }
-    return {attach, thumbHost, relevantFields, revealOnce, CSS, textColumn}
+    return {attach, thumbHost, ownerPlace, isColumn, ensureCss, relevantFields, revealOnce, CSS, textColumn}
   })()

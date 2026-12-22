@@ -13,8 +13,8 @@ const css = `body{margin:0;width:500px;font:14px/20px sans-serif}.body{display:f
 const titles = {sm1:'短い題名', sm2:'二行になる長い題名'.repeat(6), sm3:'三つ目', sm4:'投稿者の行が無い'};
 const card = id => `<div data-decoration-video-id="${id}" data-anchor-area="main"><div class="body">
 <div class="pos_relative"><a data-anchor-area="main" href="/watch/${id}"><div class="pos_relative asp_16:9 thumb"></div></a></div>
-<a data-anchor-area="main" class="lc_2" href="/watch/${id}">${titles[id]}</a>${id === 'sm4' ? '<div class="meta"><time>2026/1/1</time></div>'
-  : `<div class="foot"><div class="meta"><time>2026/1/1</time></div><a class="owner" href="/user/1">${id === 'sm3' ? '長い投稿者名'.repeat(8) : '投稿者A'}</a></div>`}</div></div>`;
+<a data-anchor-area="main" class="lc_2" href="/watch/${id}">${titles[id]}</a>${id === 'sm4' ? '<div class="meta"><time datetime="2026-01-01">2026/1/1</time></div>'
+  : `<div class="foot"><div class="meta"><time datetime="2026-01-01">2026/1/1</time></div><a class="owner" href="/user/1">${id === 'sm3' ? '長い投稿者名'.repeat(8) : '投稿者A'}</a></div>`}</div></div>`;
 const xml = id => `<nicovideo_thumb_response status="ok"><thumb><video_id>${id}</video_id><title>t</title><description>d</description><view_counter>1</view_counter><comment_num>1</comment_num><mylist_counter>1</mylist_counter><length>1:00</length>${id === 'sm4' ? '' : `<user_id>1</user_id><user_nickname>${id === 'sm3' ? '長い投稿者名'.repeat(8) : '投稿者A'}</user_nickname>`}<tags>${id === 'sm3' ? '<tag>B</tag>' : '<tag lock="1">A</tag><tag>B</tag>'}</tags></thumb></nicovideo_thumb_response>`;
 const browser = await chromium.launch({headless:true, executablePath:process.env.NRN_BROWSER});
 try {
@@ -45,6 +45,15 @@ try {
       : [info.previousElementSibling === title, i.top >= title.getBoundingClientRect().bottom, info.nextElementSibling?.className, info.textContent];
   }));
   assert.deepEqual(rows, [[true, true, true, '1/2'], [true, true, true, '1/2'], [true, true, true, '0/1'], [true, true, 'meta', '1/2']]);
+  // ボタンはサムネイルの外。リストは投稿者の行の右端、タイルは日付の行の右端。
+  const spot = id => page.evaluate(id => {
+    const root = document.querySelector(`[data-decoration-video-id="${id}"]`), line = root.querySelector('.nrn-cn-line');
+    return [line?.querySelectorAll('button').length, line?.parentElement.className.split(' ')[0], Boolean(line?.closest('a, .thumb'))];
+  }, id);
+  assert.deepEqual(await spot('sm1'), [2, 'foot', false]);
+  await page.evaluate(() => { document.querySelector('[data-decoration-video-id="sm1"]').dataset.nrnResultLayout = 'tile'; });
+  await page.waitForFunction(() => document.querySelector('[data-decoration-video-id="sm1"] .meta > .nrn-cn-line'));
+  assert.deepEqual(await spot('sm1'), [2, 'meta', false]);
   assert.deepEqual(errors, []);
   console.log('Search card info PASS');
 } finally { await browser.close(); }
