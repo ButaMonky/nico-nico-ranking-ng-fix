@@ -7,7 +7,7 @@
 ## 161.21 — 2026-12-23
 
 **追加**
-- NGリストをZenzaWatchへ渡せる（設定の「記憶とデータ」→「ZenzaWatch連携」。初期値OFF）。ZenzaWatch側の対応が必要。
+- NGリストをZenzaWatchへ渡せる（設定の「記憶とデータ」→「ZenzaWatch連携」。初期値OFF）。ZenzaWatch側の対応が必要。補充で詳細を読む前に外した動画も含む。
 
 ## 161.20 — 2026-12-23
 

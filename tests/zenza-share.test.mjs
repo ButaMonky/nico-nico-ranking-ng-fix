@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import {readFile} from 'node:fs/promises';
 
 const src = async p => readFile(new URL('../src/' + p, import.meta.url), 'utf8');
-const source = (await src('core/owner-id.js')) + (await src('ng/verdict-cache.js')) + (await src('ng/zenza-share.js'));
+const source = (await src('core/owner-id.js')) + (await src('ng/verdict-cache.js')) + (await src('ng/candidate-filter.js')) + (await src('ng/zenza-share.js'));
 const AdvancedNgRules = {parse: json => JSON.parse(json || '[]')};
 const emitter = (extra = {}) => { const m = new Map(); return Object.assign({on(n,f){(m.get(n)||m.set(n,new Set()).get(n)).add(f)}, off(n,f){m.get(n)?.delete(f)}, emit(n){for(const f of m.get(n)||[])f()}}, extra); };
 
@@ -12,14 +12,14 @@ const load = (init = {}) => {
   const gm = new Map(Object.entries(init)), local = new Map(), events = [];
   let writes = 0, now = 1000;
   const ctx = {setTimeout, clearTimeout, console, AdvancedNgRules, location:{pathname:'/tag/x'}, Date:{now:() => now}};
-  vm.runInNewContext(source + ';globalThis.Z=ZenzaShare', ctx);
+  vm.runInNewContext(source + ';globalThis.Z=ZenzaShare;globalThis.F=CandidateFilter', ctx);
   const win = {
     localStorage:{getItem:k => local.has(k) ? local.get(k) : null, setItem:(k,v) => { writes++; local.set(k,v); }, removeItem:k => local.delete(k)},
     CustomEvent:class { constructor(type) { this.type = type; } }, dispatchEvent:e => events.push(e.type),
   };
-  const config = {}; for (const k of ['zenzaShareEnabled','ngMovies','ngUserIds','allowTags','allowUserIds']) config[k] = emitter({value:gm.get(k)});
+  const config = {}; for (const k of ['zenzaShareEnabled','ngMovies','ngUserIds','allowTags','allowUserIds','ngTags','ngTitles','ngChannelIds']) config[k] = emitter({value:gm.get(k)});
   const attach = () => ctx.Z.attach(config, (k,d) => gm.has(k) ? gm.get(k) : d, (k,v) => gm.set(k,v), win);
-  return {Z:ctx.Z, gm, config, attach, events, tick:t => { now = t; }, get writes() { return writes; },
+  return {Z:ctx.Z, F:ctx.F, gm, config, attach, events, tick:t => { now = t; }, get writes() { return writes; },
     shared:() => local.has('nrnShare.ng.v1') ? JSON.parse(local.get('nrnShare.ng.v1')) : null};
 };
 const settings = (o = {}) => ({zenzaShareEnabled:true,
@@ -77,4 +77,23 @@ test('share: manually allowed movies are remembered, auto-allowed are not', asyn
   assert.ok(!h.shared().videoIds.includes('sm5'));
   a.allowedBy = null; a.emit('ngReasonsChanged'); await h.Z.flush();
   assert.deepEqual(h.shared().allowVideoIds, []);
+});
+
+test('share: candidates skipped before loading are included, and dropped once found not NG', async () => {
+  const h = load(settings({ngTitles:JSON.stringify(['BAD'])}));
+  h.config.ngTags.set = new Set(['FOO']); h.config.ngTitles.set = new Set(['BAD']);
+  h.config.ngUserIds.set = new Set([10]); h.config.ngChannelIds.set = new Set(); h.config.ngMovies.set = new Set();
+  h.attach(); await h.Z.flush();
+  const filter = h.F.create(h.config);
+  const byTag = {id:'sm30', title:'x', snapshotTags:['foo']}, byTitle = {id:'sm31', title:'a bad one'}, fine = {id:'sm32', title:'ok'};
+  filter.partition([byTag, byTitle, fine], item => item.snapshotTags ? 'bulkTag' : '');
+  await h.Z.flush();
+  const ids = () => h.shared().videoIds;
+  assert.deepEqual(ids().filter(id => /^sm3\d$/.test(id)).sort(), ['sm30','sm31']);
+  assert.deepEqual(ids().slice(0, 3), ['sm4','sm2','sm1']);
+  const movie = emitter({id:'sm30', metadataSettled:true, ng:false, allowedBy:null});
+  h.Z.track(movie, h.config); await h.Z.flush();
+  assert.ok(!ids().includes('sm30'));
+  h.gm.set('ngTitles', '[]'); await h.Z.flush();
+  assert.ok(!ids().includes('sm31'), 'removed setting drops its skipped videos');
 });

@@ -3165,7 +3165,14 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       for (const text of config?.ngTitles?.set || []) {
         if (typeof text === 'string' && text && title.includes(text)) return 'title'
       }
-      if (!config?.advancedNgRulesEnabled?.value) return null
+      return ruleMatches(item, config).length ? 'advanced' : null
+    }
+    // 161.21: 読み込む前に外した候補はカードにならず NG記憶にも残らないので、必要な側へ知らせる
+    let rejectedListener = null
+    const onRejected = fn => { rejectedListener = fn }
+    // 検索データだけで当たる組み合わせルール（当たらなければ空）
+    function ruleMatches(item, config) {
+      if (!config?.advancedNgRulesEnabled?.value || typeof item?.title !== 'string') return []
       const movie = {id:item.id, title:item.title, thumbInfoDone:false,
         metadata:Object.fromEntries(MetadataReadiness.fields.map(field=>[field,'unknown']))}
       // BRUSH-026: server-response/Snapshot numeric metadata is immutable for
@@ -3181,7 +3188,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
           movie.metadata[field] = 'known'
         }
       }
-      return AdvancedNgRules.match(movie,true,config.advancedNgRulesJson.value,false).length ? 'advanced' : null
+      return AdvancedNgRules.match(movie,true,config.advancedNgRulesJson.value,false)
     }
     function create(config, capacity = 2048) {
       const limit = Number.isSafeInteger(capacity) && capacity > 0 ? Math.min(capacity,10000) : 2048
@@ -3202,6 +3209,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
           const match = currentReason(item)
           if (match && (parked.has(item.id) || parked.size < limit)) {
             if (!parked.has(item.id)) parked.set(item.id,item)
+            rejectedListener?.(item)
             rejected++; rejectedTotal++
           } else {
             if (match) capacityFallback++
@@ -3225,7 +3233,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         clear:()=>parked.clear(),
         snapshot:()=>({retained:parked.size,rejectedTotal,releasedTotal,capacityFallback,limit})}
     }
-    return {reason,create}
+    return {reason,create,onRejected,ruleMatches}
   })()
   // ────────────────────────────────────────────────────────────
   // 【ファイル】src/ng/screen-scope.js
@@ -3845,6 +3853,8 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
     const EVENT = 'nrn-share-ng-updated'
     const ENABLED_KEY = 'zenzaShareEnabled'
     const ALLOWED_KEY = 'zenzaShareAllowedIds'
+    // 補充で読み込む前に外した動画（NG記憶に残らない）。[[id, NG記憶と同じ理由の鍵], ...] 古い順
+    const EXCLUDED_KEY = 'zenzaShareExcluded'
     const MAX = 20000
     const BATCH_MS = 5000
     const VIDEO_ID = /^(sm|so|nm|ss)[0-9]+$/
@@ -3861,6 +3871,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
     let chain = Promise.resolve()
     const added = new Set(), removed = new Set()
     let known = new Set(), reset = false
+    const excluded = new Map(), excludedKnown = new Set(), unskipped = new Set()
     const trackers = new Set()
 
     const list = raw => { try { const v = JSON.parse(raw || '[]'); return Array.isArray(v) ? v : [] } catch (e) { return [] } }
@@ -3880,7 +3891,15 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       // 手動のNG動画IDを先に（新しい順）、残りを記憶したNGの新しい順で埋める
       const videos = new Set()
       const manual = values('ngMovies').map(String).reverse().filter(id => !scoped.has('ngMovies:' + id))
-      for (const id of manual.concat(NgVerdictCache.sharedIds(read))) {
+      // NG記憶と読み込み前に外した分は、どちらも新しい順に交互に入れる
+      const idx = NgVerdictCache.indexFromRaw(read)
+      const skipped = list(read(EXCLUDED_KEY, '[]')).filter(r => NgVerdictCache.valid(r[1], idx)).map(r => r[0]).reverse()
+      const cached = NgVerdictCache.sharedIds(read), rest = []
+      for (let i = 0; i < Math.max(cached.length, skipped.length); i++) {
+        if (i < cached.length) rest.push(cached[i])
+        if (i < skipped.length) rest.push(skipped[i])
+      }
+      for (const id of manual.concat(rest)) {
         if (videos.size >= MAX) break
         if (VIDEO_ID.test(id) && !allowed.has(id)) videos.add(id)
       }
@@ -3891,8 +3910,15 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
     const announce = function() {
       try { io.win.dispatchEvent(new io.win.CustomEvent(EVENT)) } catch (e) {}
     }
-    const saveAllowed = async function() {
-      if (!reset && !added.size && !removed.size) return
+    const saveSeen = async function() {
+      if (!reset && !added.size && !removed.size && !excluded.size && !unskipped.size) return
+      const entries = new Map(reset ? [] : list(await io.get(EXCLUDED_KEY, '[]')))
+      for (const id of unskipped) entries.delete(id)
+      for (const [id, key] of excluded) { entries.delete(id); if (key) entries.set(id, key) }
+      const rows = [...entries].slice(-MAX)
+      excluded.clear(); unskipped.clear(); excludedKnown.clear()
+      for (const [id] of rows) excludedKnown.add(id)
+      await io.set(EXCLUDED_KEY, JSON.stringify(rows))
       const ids = new Set(reset ? [] : list(await io.get(ALLOWED_KEY, '[]')))
       for (const id of removed) ids.delete(id)
       for (const id of added) { ids.delete(id); ids.add(id) }
@@ -3906,14 +3932,14 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       touch = false
       const storage = io.win.localStorage
       // OFFの間も、覚え直しの指示は保存に反映する（次にONにしたとき古い一覧を渡さない）
-      await saveAllowed()
+      await saveSeen()
       // 別のタブでOFFにしたときに書き戻さないよう、ON/OFFも保存データから読む
       if (await io.get(ENABLED_KEY, false) !== true) {
         if (storage.getItem(KEY) !== null) { storage.removeItem(KEY); announce() }
         return
       }
       const raw = {}
-      for (const key of [...READ, ALLOWED_KEY]) raw[key] = await io.get(key, undefined)
+      for (const key of [...READ, ALLOWED_KEY, EXCLUDED_KEY]) raw[key] = await io.get(key, undefined)
       const next = build((key, fallback) => raw[key] === undefined ? fallback : raw[key], Date.now())
       let old = null
       try { old = JSON.parse(storage.getItem(KEY)) } catch (e) {}
@@ -3937,6 +3963,32 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       timer = setTimeout(flush, delay)
     }
 
+    // 外した理由を、NG記憶と同じ鍵にする（分からなければ null）
+    const reasonKey = function(item, config) {
+      const owner = item.__nrnSearchItem?.owner || item.owner || {}
+      const channel = owner.type === 'channel' || owner.channelId != null
+      const id = digits(owner.id ?? owner.channelId)
+      if (id && (channel ? config.ngChannelIds : config.ngUserIds)?.set.has(OwnerId.safe(id) ?? id)) return 'u:' + id
+      const title = String(item.title || '').toUpperCase()
+      for (const word of config.ngTitles?.set || []) if (word && title.includes(String(word).toUpperCase())) return 'i:' + String(word).toUpperCase()
+      for (const tag of item.snapshotTags || io.win.__nrnBulk?.tags.get(item.id) || []) {
+        const name = String(tag).toUpperCase()
+        if (config.ngTags?.set.has(name)) return 't:' + name
+      }
+      const rules = CandidateFilter.ruleMatches(item, config)
+      if (!rules.length) return null
+      const keys = NgVerdictCache.indexFromConfig(config).ruleIdToKey
+      return rules.map(r => keys.get(r.id)).find(Boolean) || null
+    }
+    const rejected = function(item, config) {
+      if (!config[ENABLED_KEY]?.value || !VIDEO_ID.test(item?.id) || excluded.has(item.id) || excludedKnown.has(item.id)) return
+      const key = reasonKey(item, config)
+      if (!key) return
+      excluded.set(item.id, key)
+      unskipped.delete(item.id)
+      schedule(BATCH_MS)
+    }
+
     const attach = function(config, get, set, win) {
       io = {get: (k, d) => Promise.resolve(get(k, d)), set: (k, v) => Promise.resolve(set(k, v)), win}
       // 同期の保存なら、直後に始まる動画の判定より先に読み込んでおく
@@ -3944,7 +3996,12 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       const stored = get(ALLOWED_KEY, '[]')
       if (stored && typeof stored.then === 'function') stored.then(load, () => {})
       else load(stored)
-      for (const key of ALLOW_KEYS) config[key]?.on?.('changed', () => { reset = true; added.clear(); removed.clear(); known.clear(); schedule(0) })
+      const loadExcluded = raw => { for (const row of list(raw)) excludedKnown.add(row[0]) }
+      const skipped = get(EXCLUDED_KEY, '[]')
+      if (skipped && typeof skipped.then === 'function') skipped.then(loadExcluded, () => {})
+      else loadExcluded(skipped)
+      CandidateFilter.onRejected(item => rejected(item, config))
+      for (const key of ALLOW_KEYS) config[key]?.on?.('changed', () => { reset = true; added.clear(); removed.clear(); known.clear(); excluded.clear(); unskipped.clear(); excludedKnown.clear(); schedule(0) })
       for (const key of NG_KEYS) config[key]?.on?.('changed', () => schedule(0))
       config[ENABLED_KEY]?.on?.('changed', () => { for (const check of trackers) check() })
       NgVerdictCache.onSaved(() => schedule(BATCH_MS))
@@ -3956,6 +4013,10 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
     const track = function(movie, config) {
       const check = function() {
         if (!config[ENABLED_KEY]?.value) return
+        // 読み込み前に外した動画が、実際にはNGでなかった
+        if (movie.metadataSettled && !movie.ng && (excludedKnown.has(movie.id) || excluded.has(movie.id))) {
+          excludedKnown.delete(movie.id); excluded.delete(movie.id); unskipped.add(movie.id); schedule(BATCH_MS)
+        }
         const by = movie.allowedBy
         if (by && !String(by.key).startsWith('autoAllow:')) {
           if (known.has(movie.id)) return
@@ -3976,7 +4037,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       }
     }
 
-    return {KEY, EVENT, ENABLED_KEY, ALLOWED_KEY, MAX, BATCH_MS, build, attach, track, flush}
+    return {KEY, EVENT, ENABLED_KEY, ALLOWED_KEY, EXCLUDED_KEY, MAX, BATCH_MS, build, attach, track, rejected, flush}
   })()
 
   // ────────────────────────────────────────────────────────────
@@ -6366,7 +6427,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
     sessionDetailCacheTtlMinutes: 'キャッシュを何分まで有効とみなすかです。期限切れは自動削除します。',
     sessionDetailCacheMaxEntries: 'キャッシュ件数の上限です。古いものから削除します。',
     siteHealthNoticeEnabled: '画面を開いて約6秒後に、カードの読み取り・ページ内データ・動画情報の取得が想定どおりか点検し、合わない箇所があれば右下に表示します。「診断をコピー」の内容（URL・動画ID・名前は含みません）を開発者に渡すと原因を特定しやすくなります。',
-    zenzaShareEnabled: '隠す動画のIDと、IDでNGにした投稿者・チャンネルを、このブラウザの www.nicovideo.jp の保存領域へ書き出します。「NGになった動画を記憶する」がOFFのときは、手で登録したNG動画IDと投稿者だけを渡します。',
+    zenzaShareEnabled: '隠す動画のIDと、IDでNGにした投稿者・チャンネルを、このブラウザの www.nicovideo.jp の保存領域へ書き出します。「NGになった動画を記憶する」がOFFのときは、手で登録したNG動画IDと投稿者、補充で読み込む前に外した動画だけを渡します。',
     ngVerdictCacheEnabled: 'タグ・投稿者・ロックタグ数・複合NGでNGと確定した動画IDを、NGの理由になった設定ごとに記憶し、次回は詳細取得を待たずに表示前から隠します。AutoFillも記憶済みの候補を通信せずに除外します。その設定を削除・変更すると、その設定の記憶だけをまとめて消します（複合NGはルール1件ごと）。通常の判定でNGでなくなった動画は記憶から消えて表示に戻ります。日時では消しません。手動の「NG動画ID」一覧には追加しません。上限20万件（約2MB）。',
     autoFillAdMode: '追加動画の広告リボン・提供者表示の取得範囲です。広告者照合の警告・複合NGとは独立しています。無駄を抑えるには「表示動画のみ」を選んでください。',
     selfAdWarningEnabled: '広告者一覧を確認し、投稿者本人によるニコニ広告の可能性を警告します。追加通信が発生します。',
