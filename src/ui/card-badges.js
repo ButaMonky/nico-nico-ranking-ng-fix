@@ -54,6 +54,15 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       const box = img && (img.closest('[class*="asp_"]') || img.closest('[data-group="true"]') || img.parentElement)
       return box && rootElem.contains(box) ? box : rootElem
     }
+    // サムネイルの隣（または下）にある文字の列。見つからなければ null。
+    // ランキングの題名の列は「折り返して、はみ出しは隠す」ので、そこへ足した行は見えなくなる。
+    // 広告カードはカード全体が1つのリンクで、そこへ足すとサムネイルの下に落ちる。
+    function textColumn(root) {
+      for (let el = root.movieTitle?.elem; el && el !== root.elem; el = el.parentElement) {
+        if (el.previousElementSibling?.querySelector('[class*="asp_"]')) return el
+      }
+      return null
+    }
     // 自動モードで出す項目: 有効なNG条件が使っている項目
     function relevantFields(config) {
       const fields = new Set()
@@ -73,7 +82,8 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       const host = () => { const t = thumbHost(root.elem); if (t !== root.elem) t.classList.add('nrn-cb-host'); return t }
       const infoHost = () => {
         const titleAnchor = root.movieTitle?.elem?.closest('a')
-        const body = root.elem.querySelector('.nrn-card-body') || (titleAnchor && titleAnchor !== root.elem ? titleAnchor.parentElement : null)
+        const body = root.elem.querySelector('.nrn-card-body') || textColumn(root)
+          || (titleAnchor && titleAnchor !== root.elem ? titleAnchor.parentElement : null)
         return body && root.elem.contains(body) ? body : root.elem
       }
       function renderInfo() {
@@ -181,5 +191,5 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       set.add(id)
       config.ngPeekReason.emit('changed', config.ngPeekReason.value)
     }
-    return {attach, thumbHost, relevantFields, revealOnce, CSS}
+    return {attach, thumbHost, relevantFields, revealOnce, CSS, textColumn}
   })()

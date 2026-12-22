@@ -111,6 +111,18 @@ test('backup: snapshot excludes viewing data; merge adds, replace overwrites; re
   assert.deepEqual([...config.visitedMovies.array], ['sm9'], 'reset leaves viewing history alone');
 });
 
+test('auto backup: deleting right after adding keeps the state from before the delete', async () => {
+  const {config, SettingsBackup} = await setup();
+  const saved = () => Array.from(SettingsBackup.list(config)).map(s => [...s.values.ngTags].sort().join(''));
+  config.ngTags.add('A'); SettingsBackup.saveAuto(config);
+  config.ngTags.add('B'); SettingsBackup.saveAuto(config);
+  assert.deepEqual(saved(), ['AB'], 'additions within 30 minutes share one slot');
+  config.ngTags.remove(['B']); SettingsBackup.saveAuto(config);
+  assert.deepEqual(saved(), ['A', 'AB']);
+  config.ngTags.remove(['A']); SettingsBackup.saveAuto(config);
+  assert.deepEqual(saved(), ['', 'AB'], 'repeated deletes do not fill the five slots');
+});
+
 test('per-search fill target', async () => {
   const {config, ScreenScope} = await setup('/tag/実況');
   assert.equal(ScreenScope.targetFor(config), null);

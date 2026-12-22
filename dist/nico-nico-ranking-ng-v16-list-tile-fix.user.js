@@ -5,7 +5,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.2
+// @version      161.3
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -209,7 +209,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.2'
+  var NRN_VERSION = '161.3'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -1007,15 +1007,35 @@
     function list(config) {
       try { const v = JSON.parse(config.autoBackupsJson?.value || '[]'); return Array.isArray(v) ? v : [] } catch (e) { return [] }
     }
-    function saveAuto(config, reason) {
+    // 控えに入っている「消したら戻したいもの」＝NGの登録と組み合わせルール。
+    // 一時停止は登録先が移るだけなので、同じものとして数える。
+    function entriesOf(snap) {
+      const out = new Set()
+      const json = v => { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : [] } catch (e) { return [] } }
+      for (const [key, v] of Object.entries(snap?.values || {})) {
+        if (Array.isArray(v)) for (const x of v) out.add(key + ':' + (x === Object(x) ? x.value : x))
+        else if (key === 'pausedNgEntriesJson') for (const p of json(v)) out.add(p.store + ':' + p.value)
+        else if (key === 'advancedNgRulesJson') for (const r of json(v)) out.add('rule:' + r.id + ':' + JSON.stringify(r.expression))
+      }
+      return out
+    }
+    // 直前の控えを捨てても何も失われないか（中身がすべて、次の控えかその1つ前に残る）。
+    function replaceable(previous, next, older) {
+      const a = entriesOf(next), b = entriesOf(older)
+      for (const e of entriesOf(previous)) if (!a.has(e) && !b.has(e)) return false
+      return true
+    }
+    function saveAuto(config, reason, taken) {
       if (!config.autoBackupsJson) return
-      const snap = snapshot(config)
+      const snap = taken || snapshot(config)
       snap.reason = reason || ''
       const all = list(config)
       const body = JSON.stringify(snap.values)
       if (all[0] && JSON.stringify(all[0].values) === body) return
-      // 30分以内の控えは置き換える（細かい変更で控えが埋まらないように）
-      if (all[0] && snap.savedAt - all[0].savedAt < 30 * 60 * 1000 && all[0].reason !== 'before-restore') all.shift()
+      // 30分以内の控えは置き換える（細かい変更で控えが埋まらないように）。
+      // ただし、消したNGがそこにしか残っていないときは置き換えない。
+      if (all[0] && snap.savedAt - all[0].savedAt < 30 * 60 * 1000 && all[0].reason !== 'before-restore'
+          && replaceable(all[0], snap, all[1])) all.shift()
       all.unshift(snap)
       config.autoBackupsJson.value = JSON.stringify(all.slice(0, MAX_AUTO))
     }
@@ -1023,9 +1043,13 @@
     function watch(config, delayMs) {
       if (!config.autoBackupsJson || config._nrnBackupWatching || typeof setTimeout !== 'function') return
       config._nrnBackupWatching = true
+      // 開いた直後の状態を覚えておき、最初の変更のときに先に控える
+      // （更新後、最初の操作が削除でも戻せるように。開いただけでは書き込まない）。
+      let opened = null
+      try { const s = snapshot(config); if (entriesOf(s).size) opened = s } catch (e) {}
       const later = () => {
         if (timer) clearTimeout(timer)
-        timer = setTimeout(() => { timer = null; try { saveAuto(config, 'auto') } catch (e) {} }, delayMs ?? 5000)
+        timer = setTimeout(() => { timer = null; try { if (opened) { saveAuto(config, 'auto', opened); opened = null } saveAuto(config, 'auto') } catch (e) {} }, delayMs ?? 5000)
       }
       for (const s of stores(config)) s.on?.('changed', later)
     }
@@ -3935,12 +3959,34 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       const items = response?.data?.response?.$getSearchVideoV2?.data?.items
       return Array.isArray(items) ? items : null
     }
+    // ニコニコ本体の画面スクリプトは、server-response を読んだ直後に DOM から消す。
+    // DOMContentLoaded では間に合わないので、document-start で見張って中身を控える。
+    const captured = new WeakMap()
+    const SELECTOR = 'meta[name="server-response"]'
+    function capture(doc) {
+      const keep = meta => {
+        const content = meta?.getAttribute('content')
+        if (content != null) captured.set(doc, content)
+        return content != null
+      }
+      if (keep(doc.querySelector(SELECTOR))) return
+      const Observer = doc.defaultView?.MutationObserver
+      if (!Observer) return
+      // 消されたあとでも、追加の記録に残る要素から属性は読める。
+      const observer = new Observer(records => {
+        for (const record of records) for (const node of record.addedNodes) {
+          if (node.nodeType === 1 && node.matches(SELECTOR) && keep(node)) { observer.disconnect(); return }
+        }
+      })
+      observer.observe(doc, {childList:true, subtree:true})
+      doc.addEventListener('DOMContentLoaded', () => setTimeout(() => observer.disconnect()), {once:true})
+    }
     // Parses the document's server-response. status: 'ok' | 'missing' | 'invalid'.
     // Items keep page order and duplicates; callers decide how to merge them.
     function readDocument(doc) {
       let response
       try {
-        const content = doc?.querySelector?.('meta[name="server-response"]')?.getAttribute('content')
+        const content = doc?.querySelector?.(SELECTOR)?.getAttribute('content') ?? captured.get(doc)
         if (content == null) return {status:'missing', items:[]}
         response = JSON.parse(content)
       } catch (_) { return {status:'invalid', items:[]} }
@@ -3992,7 +4038,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       for (const field of fields) if (source[field] !== null && source[field] !== undefined) values[field] = source[field]
       return values
     }
-    return {fields, normalize, tryNormalize, count, timestamp, valueOf, itemsOf, readDocument, register, fromRoot, valuesById, valuesFor}
+    return {capture, fields, normalize, tryNormalize, count, timestamp, valueOf, itemsOf, readDocument, register, fromRoot, valuesById, valuesFor}
   })()
   // ────────────────────────────────────────────────────────────
   // 【ファイル】src/data/owner-resolver.js
@@ -6190,6 +6236,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
 .nr-detail input[type=text],.nr-detail input[type=date],.nr-detail select{height:32px;border:1px solid var(--line);border-radius:7px;padding:0 8px;font:inherit;background:var(--panel);color:var(--text)}
 .nr-detail input[type=text]{min-width:220px}
 .nr-bulk{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;border-radius:10px;background:var(--panel2);font-size:13px}
+.nr-bulk[hidden]{display:none}
 .nr-bulk input{height:30px;border:1px solid var(--line);border-radius:7px;padding:0 8px;font:inherit;background:var(--panel);color:var(--text)}
 .nr-bulk button{height:30px;padding:0 10px;border-radius:7px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit;font-size:12px;cursor:pointer}
 @media (max-width:640px){.nr-panel{grid-template-columns:1fr}.nr-detail{grid-template-columns:1fr;margin-left:0}}
@@ -11976,7 +12023,7 @@ html[data-nrn-ui-theme="dark"] .nrn-contributor-ng-name-button:hover {
             else {
               previous?.remove()
               const titleAnchor = root.movieTitle?.elem?.closest('a')
-              const host = root.elem.querySelector('.nrn-card-body') || (titleAnchor === root.elem
+              const host = root.elem.querySelector('.nrn-card-body') || CardBadges.textColumn(root) || (titleAnchor === root.elem
                 ? root.movieTitle.elem.closest('div') : titleAnchor?.parentElement)
               ;(host && root.elem.contains(host) ? host : root.elem).append(compact)
             }
@@ -12104,6 +12151,15 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       const box = img && (img.closest('[class*="asp_"]') || img.closest('[data-group="true"]') || img.parentElement)
       return box && rootElem.contains(box) ? box : rootElem
     }
+    // サムネイルの隣（または下）にある文字の列。見つからなければ null。
+    // ランキングの題名の列は「折り返して、はみ出しは隠す」ので、そこへ足した行は見えなくなる。
+    // 広告カードはカード全体が1つのリンクで、そこへ足すとサムネイルの下に落ちる。
+    function textColumn(root) {
+      for (let el = root.movieTitle?.elem; el && el !== root.elem; el = el.parentElement) {
+        if (el.previousElementSibling?.querySelector('[class*="asp_"]')) return el
+      }
+      return null
+    }
     // 自動モードで出す項目: 有効なNG条件が使っている項目
     function relevantFields(config) {
       const fields = new Set()
@@ -12123,7 +12179,8 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       const host = () => { const t = thumbHost(root.elem); if (t !== root.elem) t.classList.add('nrn-cb-host'); return t }
       const infoHost = () => {
         const titleAnchor = root.movieTitle?.elem?.closest('a')
-        const body = root.elem.querySelector('.nrn-card-body') || (titleAnchor && titleAnchor !== root.elem ? titleAnchor.parentElement : null)
+        const body = root.elem.querySelector('.nrn-card-body') || textColumn(root)
+          || (titleAnchor && titleAnchor !== root.elem ? titleAnchor.parentElement : null)
         return body && root.elem.contains(body) ? body : root.elem
       }
       function renderInfo() {
@@ -12231,7 +12288,7 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       set.add(id)
       config.ngPeekReason.emit('changed', config.ngPeekReason.value)
     }
-    return {attach, thumbHost, relevantFields, revealOnce, CSS}
+    return {attach, thumbHost, relevantFields, revealOnce, CSS, textColumn}
   })()
   // ────────────────────────────────────────────────────────────
   // 【ファイル】src/ui/card-ng.js
@@ -20359,6 +20416,7 @@ var CardActions = (function () {
     }
     var main = function() {
       setupSpaNavigationGuard()
+      SearchItemAdapter.capture(document)
       // BRUSH-060: GM_getValue is synchronous, so cached NG cards can be
       // hidden as they are inserted, before the first paint. GM.getValue
       // (async only) managers skip this and still use the normal pipeline.
