@@ -20,7 +20,7 @@ const normal = id => `<div class="grid" data-decoration-video-id="${id}" data-an
 const ad = id => `<div class="wrap"><a data-anchor-area="main" data-anchor-page="ranking_genre" data-anchor-detail="nicoad" href="/watch/${id}">
 <div class="grid"><div class="pos_relative">${thumb}</div><div class="body"><div class="inner"><p>広告の題名</p><div style="height:100px;flex:none">提供：だれか</div></div>
 <div class="meta"><div>ニコニ広告</div></div></div></div></a></div>`;
-const xml = id => `<nicovideo_thumb_response status="ok"><thumb><video_id>${id}</video_id><title>t</title><user_id>1</user_id><user_nickname>投稿者A</user_nickname><tags><tag lock="1">A</tag><tag>B</tag></tags></thumb></nicovideo_thumb_response>`;
+const xml = id => `<nicovideo_thumb_response status="ok"><thumb><video_id>${id}</video_id><title>t</title><description>d</description><genre>ゲーム</genre><view_counter>1</view_counter><comment_num>1</comment_num><mylist_counter>1</mylist_counter><length>1:00</length><user_id>1</user_id><user_nickname>投稿者A</user_nickname><tags><tag lock="1">A</tag><tag>B</tag></tags></thumb></nicovideo_thumb_response>`;
 const browser = await chromium.launch({headless:true, executablePath:process.env.NRN_BROWSER});
 try {
   const page = await browser.newPage({viewport:{width:900, height:800}});
@@ -55,6 +55,19 @@ try {
     assert.ok(list.some(x => x.selector === '.nrn-cb-info'), 'lock count row in card ' + i);
     for (const x of list) assert.deepEqual([x.beside, x.clipped], [true, false], `card ${i} ${x.selector}`);
   }
+  // タグのボタン: 一覧から1回で NG／必ず表示を登録・解除できる
+  const card = page.locator('[data-decoration-video-id="sm1"]');
+  await card.hover();
+  await card.locator('.nrn-cn-tagbtn').click();
+  const allow = page.getByRole('button', {name:'投稿者Aを必ず表示'});
+  await allow.click();
+  await page.waitForFunction(() => document.querySelector('.nrn-cn-q.allow[aria-pressed="true"]'));
+  if (process.env.NRN_SHOT) await page.screenshot({path:process.env.NRN_SHOT});
+  await allow.click();
+  await page.waitForFunction(() => !document.querySelector('.nrn-cn-q[aria-pressed="true"]'));
+  await page.getByRole('button', {name:'BをNG'}).click();
+  await page.waitForFunction(() => document.querySelector('[data-decoration-video-id="sm1"]').classList.contains('nrn-hide'));
+  assert.equal(await page.locator('.nrn-cn-quick').count(), 0);
   assert.deepEqual(errors, []);
   console.log('Ranking card info PASS');
 } finally { await browser.close(); }

@@ -917,7 +917,7 @@
       },
       observeMutation(callback, refreshOwners) {
         // 161: このスクリプトの新しい部品（NGボタン・印・1行・メニュー・シート・お知らせ）も、ページの変化として扱わない
-        const transient = '[data-scope="presence"], [data-scope="tooltip"], video, canvas, .nrn-preview, .nrn-movie-info-container, .nrn-ng-reasons, .nrn-compact-owner, .nrn-cn-btn, .nrn-cn-hint, .nrn-cb-reason, .nrn-cb-selfad, .nrn-cb-info, [data-nrn-ui], .nrn-ui-toasts, #nrn-header-ng-menu'
+        const transient = '[data-scope="presence"], [data-scope="tooltip"], video, canvas, .nrn-preview, .nrn-movie-info-container, .nrn-ng-reasons, .nrn-compact-owner, .nrn-cn-btn, .nrn-cn-tagbtn, .nrn-cn-hint, .nrn-cb-reason, .nrn-cb-selfad, .nrn-cb-info, [data-nrn-ui], .nrn-ui-toasts, #nrn-header-ng-menu'
         const ownerSelector = 'a[data-group-ignore="true"][data-anchor-area="main"]'
         const ownerRoots = new Set()
         // BRUSH-054A: the observer still watches the whole body (so a replaced
