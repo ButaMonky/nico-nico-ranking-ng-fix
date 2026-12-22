@@ -40,9 +40,8 @@
       // 161: 自演広告の疑いを「NGにする」設定のとき、投稿者ID＝広告者IDならNG
       this._selfAdNgEnabled = false
       this.ngBySelfAd = false
-      // 161.5: 削除されたアカウントの投稿（account-status.js が確かめたときだけ true）
-      this._ownerDeleted = false
-      this.ngByDeletedAccount = false
+      // 161.10: 投稿者アカウントの確認結果（account-status.js）。組み合わせNGの条件で使う
+      this.accountStatus = null
       // 161.1: 例外（必ず表示）で表示している理由。null なら例外に当たっていない
       this.allowedBy = null
       // 161.1: NGのルールに当たったが、例外または「効く画面」の外なので隠していない
@@ -180,11 +179,6 @@
       get metadataSettled() {
         return !this._nrnOwnerNamePending && !this._nrnOwnerIdPending && !this._nrnAccountPending && (this.thumbInfoDone || MetadataReadiness.ready(this,this._metadataConfig))
       },
-      get ownerDeleted() { return this._ownerDeleted },
-      set ownerDeleted(value) {
-        this._ownerDeleted = Boolean(value)
-        this._updateNg()
-      },
       requestDetails(descriptionOnly) {
         if (descriptionOnly ? this._descriptionRequested : this._detailsRequested) return
         if (descriptionOnly) this._descriptionRequested = true
@@ -251,7 +245,6 @@
       },
       _updateNg() {
         this.ngBySelfAd = Boolean(this._selfAdNgEnabled && this.nicoadSelfAdChecked && this.nicoadSelfAdIdMatch)
-        this.ngByDeletedAccount = Boolean(this._ownerDeleted && this._metadataConfig?.ngDeletedAccountMovies?.value)
         var pre = this._ng
         var raw = this.ngId
           || Boolean(this.ngTitle)
@@ -260,7 +253,6 @@
           || this.ngByLockedTagCount
           || this.ngByAdvancedRule
           || this.ngBySelfAd
-          || this.ngByDeletedAccount
         // 161.1: 例外（必ず表示）と「効く画面」。NGかどうかの判定そのものに入れるので、
         // 件数・補充・NG記憶もこれにそろう。
         this.allowedBy = raw ? this._allowReason() : null

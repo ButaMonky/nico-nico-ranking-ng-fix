@@ -13,11 +13,11 @@
     const ruleFields = {
       contributorId:'ownerId', userId:'ownerId', channelId:'ownerId', contributorName:'ownerName',
       tag:'tags', tagCount:'tags', lockedTag:'lockedTags', lockedTagCount:'lockedTags', description:'description', genre:'tags',
-      selfAdIdMatch:'ownerId', selfAdNameMatch:'ownerName'
+      selfAdIdMatch:'ownerId', selfAdNameMatch:'ownerName', ownerDeleted:'ownerVisibility'
     }
     const settings = ['ngMovies','ngTitles','ngUserIds','ngChannelIds','ngUserNames','ngTags','ngLockedTags',
       'ngLockedTagCountEnabled','advancedNgRulesEnabled','advancedNgRulesJson',
-      'visibleContributorType','unknownContributorMovieVisible','ngDeletedAccountMovies','movieInfoTogglable',
+      'visibleContributorType','unknownContributorMovieVisible','movieInfoTogglable',
       'descriptionTogglable','selfAdWarningEnabled','useGetThumbInfo',
       'allowUserIds','allowChannelIds','allowTags','autoAllowSourcesJson','autoAllowDataJson']
     const parsedRuleCache = new Map()
@@ -93,7 +93,7 @@
       const rules = rulePlan.need
       const name = config.ngUserNames.set.size > 0 || rules.has('ownerName') || Boolean(config.selfAdWarningEnabled.value)
         || Boolean(movie?._detailsRequested) || !config.movieInfoTogglable.value
-      const id = name || pageOwnerDemand(config) || config.ngUserIds.set.size > 0 || config.ngChannelIds.set.size > 0 || rules.has('ownerId')
+      const id = name || pageOwnerDemand(config) || config.ngUserIds.set.size > 0 || config.ngChannelIds.set.size > 0 || rules.has('ownerId') || rules.has('ownerVisibility')
         || config.visibleContributorType.value !== 'all' || !config.unknownContributorMovieVisible.value
       return {id, name}
     }
