@@ -17,6 +17,7 @@
       ['タイトルとタグの両方で絞る', () => group('AND', [condition('title','contains','実況'), condition('tag','contains','ゲーム')])],
       ['複数の言葉のどれかで絞る', () => group('OR', [condition('title','contains','総集編'), condition('title','contains','切り抜き')])],
       ['好きなタグを除外して絞る', () => group('AND', [condition('title','contains','実況'), condition('tag','notContains','お気に入り')])],
+      ['削除されたアカウントの投稿を絞る', () => group('AND', [condition('ownerDeleted','isTrue',''), condition('title','contains','')])],
       ['同じ投稿者の連続投稿を絞る', () => group('AND', [condition('pageContributorCount','gte',5), condition('title','contains','実況')])],
       // BRUSH-074: limit a rule to where you are.
       ['ランキングでは使わない', () => group('AND', [condition('lockedTagCount','gte',11), condition('pageKind','neq','ranking')])],
@@ -29,7 +30,7 @@
       ['個数', ['lockedTagCount','tagCount','pageContributorCount']],
       // BRUSH-037: search-page numbers. Unknown numbers are never treated as 0.
       ['再生・反応数', ['viewCount','likeCount','commentCount','mylistCount','durationSeconds']],
-      ['投稿者', ['contributorName','userId','channelId','contributorId']],
+      ['投稿者', ['contributorName','userId','channelId','contributorId','ownerDeleted']],
       ['広告', ['selfAdIdMatch','selfAdNameMatch']]
     ]
     const validate = rules => {
