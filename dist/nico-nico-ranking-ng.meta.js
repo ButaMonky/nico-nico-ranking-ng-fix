@@ -1,11 +1,12 @@
 // ==UserScript==
 // @name         Nico Nico Ranking NG Fix
+// @name:ja      Nico Nico Ranking NG Fix BMver
 // @namespace    https://github.com/ButaMonky/nico-nico-ranking-ng-fix
 // @author       ButaMonky
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.13
+// @version      161.14
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
