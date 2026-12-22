@@ -6,7 +6,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.15
+// @version      161.16
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -210,7 +210,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.15'
+  var NRN_VERSION = '161.16'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -12777,6 +12777,10 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
 /* ボタンはサムネイルのリンクの外に置く。リストは投稿者の行の右端、タイルは日付と再生数の行の右端。
    投稿者の行が無いカード（広告）は文字の列の最後。どれも無いときだけサムネイルの上に重ねる。 */
 .nrn-cn-line { position:relative; display:inline-flex !important; gap:4px !important; flex:0 0 auto; margin-left:auto; align-items:center; }
+/* タイルの日付の行には重ねて出す（場所を取ると、隣のカードと行の位置がずれる）。 */
+.nrn-cn-anchor { position:relative; overflow:clip !important; overflow-clip-margin:8px; }
+.nrn-cn-anchor > .nrn-cn-line.nrn-cn-over { position:absolute; right:0; top:50%; transform:translateY(-50%); margin:0; }
+.nrn-cn-over > :is(.nrn-cn-btn, .nrn-cn-tagbtn) { height:22px; line-height:22px; }
 .nrn-cn-line.nrn-cn-own { display:flex !important; justify-content:flex-end; margin-top:4px; width:100%; }
 .nrn-cn-line > :is(.nrn-cn-btn, .nrn-cn-tagbtn) { position:static; height:24px; line-height:24px; }
 .nrn-cn-tagbtn { right:38px; width:36px; background:rgba(31,35,40,.85); }
@@ -13071,10 +13075,12 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
         // タイル＝サムネイルがカードの幅いっぱい（ランキングなど表示の指定がないカードは形で見分ける）
         const layout = root.elem.dataset.nrnResultLayout
         const tile = layout ? layout === 'tile' : CardBadges.thumbHost(root.elem).offsetWidth > root.elem.offsetWidth * 0.7
+        // いつも出す設定やマウスの無い端末では重ねると数字が隠れるので、下に1行足す。
         const meta = tile && root.elem.querySelector('time[datetime]')?.parentElement
-        if (meta && meta !== root.elem) return {parent:meta, own:false}
+        const always = config.ngButtonMode?.value === 'always' || page.doc.defaultView.matchMedia?.('(hover: none)').matches
+        if (meta && meta !== root.elem && !always) return {parent:meta, over:true}
         const beside = CardBadges.ownerPlace(root)
-        if (beside) return {parent:beside.line, own:false}
+        if (beside) return {parent:beside.line, own:tile}
         // 題名の段落などは行数で切られて中身が隠れるので、その外の縦の列まで上がる。
         let column = root.elem.querySelector('.nrn-card-body') || CardBadges.textColumn(root)
         while (column && column !== root.elem && root.elem.contains(column) && (column.tagName === 'P' || !CardBadges.isColumn(column))) column = column.parentElement
@@ -13084,7 +13090,10 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
         const target = spot()
         if (target) {
           if (line.parentNode !== target.parent || target.parent.lastElementChild !== line) target.parent.append(line)
-          line.classList.toggle('nrn-cn-own', target.own)
+          line.classList.toggle('nrn-cn-own', Boolean(target.own))
+          line.classList.toggle('nrn-cn-over', Boolean(target.over))
+          for (const el of root.elem.querySelectorAll('.nrn-cn-anchor')) if (el !== target.parent) el.classList.remove('nrn-cn-anchor')
+          if (target.over) target.parent.classList.add('nrn-cn-anchor')
           if (btn.parentNode !== line) { btn.style.removeProperty('top'); tagBtn.style.removeProperty('top'); line.append(tagBtn, btn) }
           return
         }
@@ -13103,10 +13112,11 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       observer.observe(root.elem, {childList:true, subtree:true, attributes:true, attributeFilter:['data-nrn-result-layout']})
       movie.on('contributorChanged', schedule)
       movie.on('thumbInfoDone', schedule)
+      config.ngButtonMode?.on('changed', schedule)
       let timer = null
       const enter = () => {
         place(); clearInterval(timer); timer = setInterval(place, 250)
-        if (!config.ngButtonHintShown?.value && config.ngButtonMode?.value !== 'off') {
+        if (!config.ngButtonHintShown?.value && config.ngButtonMode?.value !== 'off' && !line.classList.contains('nrn-cn-over')) {
           config.ngButtonHintShown.value = true
           const hint = UiKit.h(doc, 'div', {class:'nrn-cn-hint', text:'NGはここから（次からは出ません）'})
           if (btn.parentNode === line) { hint.style.right = '0'; hint.style.bottom = '28px' } else hint.style.top = btn.style.top || '68px'
@@ -13120,7 +13130,7 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       root.elem.addEventListener('focusin', place)
       place()
       root._openNgMenu = () => { place(); return openMenu(page, config, movie, btn) }
-      root._disposeCardNg = () => { leave(); observer.disconnect(); nrnCancelFrame(frame); movie.off('contributorChanged', schedule); movie.off('thumbInfoDone', schedule); quick?.close(); btn.remove(); tagBtn.remove(); line.remove(); root.elem.removeEventListener('pointerenter', enter); root.elem.removeEventListener('pointerleave', leave); root.elem.removeEventListener('focusin', place) }
+      root._disposeCardNg = () => { leave(); observer.disconnect(); nrnCancelFrame(frame); movie.off('contributorChanged', schedule); movie.off('thumbInfoDone', schedule); config.ngButtonMode?.off('changed', schedule); root.elem.querySelector('.nrn-cn-anchor')?.classList.remove('nrn-cn-anchor'); quick?.close(); btn.remove(); tagBtn.remove(); line.remove(); root.elem.removeEventListener('pointerenter', enter); root.elem.removeEventListener('pointerleave', leave); root.elem.removeEventListener('focusin', place) }
     }
     // N キー: フォーカスのあるカードのNGメニュー
     function installKeys(page) {

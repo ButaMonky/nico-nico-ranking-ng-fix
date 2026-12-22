@@ -42,7 +42,7 @@ try {
     const i = info.getBoundingClientRect(), o = owner?.getBoundingClientRect();
     return owner ? [info.previousElementSibling === owner, i.left >= o.right && i.top < o.bottom && i.bottom > o.top,
       i.right <= root.querySelector('.body').getBoundingClientRect().right, info.textContent]
-      : [info.previousElementSibling === title, i.top >= title.getBoundingClientRect().bottom, info.nextElementSibling?.className, info.textContent];
+      : [info.previousElementSibling === title, i.top >= title.getBoundingClientRect().bottom, info.nextElementSibling?.classList[0], info.textContent];
   }));
   assert.deepEqual(rows, [[true, true, true, '1/2'], [true, true, true, '1/2'], [true, true, true, '0/1'], [true, true, 'meta', '1/2']]);
   // ボタンはサムネイルの外。リストは投稿者の行の右端、タイルは日付の行の右端。
@@ -55,8 +55,14 @@ try {
     await page.waitForFunction(parent => document.querySelector(`[data-decoration-video-id="sm1"] .${parent} > .nrn-cn-line`), parent, {timeout:5000});
     assert.deepEqual(await spot('sm1'), [2, parent, false]);
   };
+  // タイルではボタンを重ねて出すので、下の投稿者の行は動かない（隣のカードと高さがそろう）。
   await show('list', 'foot');
   await show('tile', 'meta');
+  // 日付の行と投稿者の行の間は、本家の指定（4px）のまま。
+  assert.equal(await page.evaluate(() => {
+    const foot = document.querySelector('[data-decoration-video-id="sm1"] .foot');
+    return foot.querySelector('.owner').getBoundingClientRect().top - foot.querySelector('.meta').getBoundingClientRect().bottom;
+  }), 4);
   await show('list', 'foot');
   assert.deepEqual(errors, []);
   console.log('Search card info PASS');
