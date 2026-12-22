@@ -5,7 +5,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.6
+// @version      161.7
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -209,7 +209,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.6'
+  var NRN_VERSION = '161.7'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -13318,6 +13318,8 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
           box.append(h('div', {class:'nrn-hm-row' + (active ? ' active' : '')}, h('span', {text:r.label}), h('b', {text:String(r.count)}), b))
         }
         if (counts.excluded) box.append(h('div', {class:'nrn-hm-row'}, h('span', {text:'補充のときに読み込む前に除外'}), h('b', {text:String(counts.excluded)}), h('small', {text:'「すべて表示」で表示'})))
+        const carried = typeof page._autoFillShownBefore === 'function' ? page._autoFillShownBefore() : 0
+        if (carried) box.append(h('div', {class:'nrn-hm-row'}, h('span', {text:'前のページで表示済みのため省略'}), h('b', {text:String(carried)})))
         if (counts.total && typeof NgOwnerList !== 'undefined') {
           box.append(UiKit.menuItem(doc, 'user', 'NGされた投稿者を見る', () => { close(); NgOwnerList.open(page, model) }, 'フォロワー数つき'))
         }
@@ -16612,6 +16614,57 @@ var CardActions = (function () {
     }
     return {create,layout,ranges,history,searchKey,settingsKey}
   })()
+
+  // 161.7: 前のページで（補充を含めて）表示した動画を覚え、後のページでは省く。
+  // このタブの sessionStorage に、検索ごとの「ページ番号 → 動画ID」を30分だけ置く。
+  // NG設定では記録を分けない（NGを1件足すたびに忘れて、重複が戻るため）。
+  var ShownBefore = (function() {
+    const storageKey = 'nrn.shownBefore.v1', ttl = 30 * 60 * 1000
+    const pageOf = href => { const n = Number(new URL(href).searchParams.get('page') || 1); return Number.isSafeInteger(n) && n > 0 ? n : 1 }
+    function create(doc, href) {
+      const win = doc.defaultView, key = PagerJourney.searchKey(href), current = pageOf(href)
+      let fallback = {}
+      function load(now = Date.now()) {
+        let all
+        try { all = JSON.parse(win.sessionStorage.getItem(storageKey) || '{}') } catch (_) { all = fallback }
+        for (const k of Object.keys(all || {})) if (!all[k]?.pages || now - all[k].time > ttl) delete all[k]
+        return all || {}
+      }
+      // Fixed when the page opens: what earlier pages of this search showed.
+      const ids = new Set()
+      for (const [number, list] of Object.entries(load()[key]?.pages || {})) {
+        if (Number(number) < current) for (const id of list) if (/^[a-z]{2}\d+$/.test(id)) ids.add(id)
+      }
+      let style = null, saved = ''
+      // CSS first, so native cards do not flash before the script has parsed them.
+      function apply(active) {
+        if (!active || !ids.size) { style?.remove(); style = null; return }
+        if (style?.isConnected) return
+        style = doc.createElement('style')
+        style.id = 'nrn-shown-before-style'
+        style.textContent = [...ids].map(id => '[data-decoration-video-id="' + id + '"][data-anchor-area="main"]:not([data-nrn-autofill="true"]):not([data-anchor-detail="nicoad"])').join(',\n')
+          + ',\n.nrn-shown-before { display:none !important; }'
+        ;(doc.head || doc.documentElement).append(style)
+      }
+      function record(shown) {
+        // React may already be drawing the next page; never file its cards here.
+        const now = win.location.href
+        if (!shown.length || PagerJourney.searchKey(now) !== key || pageOf(now) !== current) return
+        const signature = shown.join()
+        if (signature === saved) return
+        saved = signature
+        const all = load(), entry = all[key] || {pages:{}}
+        entry.pages[current] = shown.slice(0, 1000); entry.time = Date.now()
+        all[key] = entry
+        const keys = Object.keys(all).sort((a,b) => all[b].time - all[a].time)
+        for (const old of keys.slice(8)) delete all[old]
+        fallback = all
+        try { win.sessionStorage.setItem(storageKey, JSON.stringify(all)) } catch (_) {}
+      }
+      return {ids, apply, record, dispose:() => apply(false)}
+    }
+    return {create}
+  })()
     // ────────────────────────────────────────────────────────────
     // 【ファイル】src/autofill/legacy-controller.js
     // 【役割】自動継ぎ足しの本体の始まり。setupAutoFill(model, page, controller) はこのファイルで始まり initialize.js で閉じる1つの関数で、autofill/ の各ファイルはその中身を分割したもの（共通の変数を直接共有する）。ここには状態変数・件数の数え方・はみ出したカードの調整などがある。
@@ -16697,6 +16750,8 @@ var CardActions = (function () {
         delete model.config._nrnDiagnosticHook
         delete page._refreshPagerAnnotations
         delete page._onAutoFillRootsChanged
+        delete page._autoFillShownBefore
+        shownBefore?.dispose()
         if (typeof restorePagerUi === 'function') restorePagerUi()
       }
       var LOG = '[NicoNicoRankingNG autoFill ' + NRN_VERSION + ']'
@@ -16709,6 +16764,7 @@ var CardActions = (function () {
       // -------------------- utility --------------------
       var sourceHref = page._sourceUrl || location.href
       var journey = PagerJourney.create(page, model.config, sourceHref)
+      var shownBefore = ShownBefore.create(page.doc, sourceHref)
       var requestScope = setupAutoFill.sequence = (setupAutoFill.sequence || 0) + 1
       var gmRequest = function(options) {
         return new Promise(function(resolve, reject) {
@@ -17413,6 +17469,17 @@ var CardActions = (function () {
 
       // Physical slots and unique video IDs are deliberately separate. Native
       // ads may show the same video as an ordinary card and still occupy a slot.
+      // 161.7: cards already shown on an earlier page of this search.
+      var carriedIds = function() { return autoFillActive() ? shownBefore.ids : new Set() }
+      var isAdRoot = function(r) { return r.elem.dataset.anchorDetail === 'nicoad' }
+      var isShownBefore = function(r) {
+        return r.elem.dataset.nrnAutofill !== 'true' && !isAdRoot(r) && carriedIds().has(r.movieId)
+      }
+      page._autoFillShownBefore = function() {
+        return new Set(currentOriginalRootCandidates().filter(isShownBefore).map(function(r) { return r.movieId })).size
+      }
+      shownBefore.apply(autoFillActive())
+
       var visibleCardRoots = function(roots, ignoreOverflow) {
         var seen = new Set()
         return roots.filter(function(r) {
@@ -17426,6 +17493,7 @@ var CardActions = (function () {
           // NG videos ("NG動画を表示") must not fill the target or let the
           // target hide anything, so NG cards are never counted here.
           if (movie.ng) return false
+          if (isShownBefore(r)) return false
           if (r.elem.classList.contains('nrn-hide')) return false
           if (r.elem.classList.contains('nrn-autofill-pending')) return false
           if (!ignoreOverflow && r.elem.classList.contains('nrn-autofill-overflow')) return false
@@ -17487,6 +17555,11 @@ var CardActions = (function () {
           var slots = Math.max(0, targetCount() - visibleCardRoots(originals, true).length)
           visibleCardRoots(injected, true).slice(slots).forEach(function(r) { overflow.add(r.elem) })
         }
+        shownBefore.apply(autoFillActive())
+        originals.forEach(function(r) {
+          var carried = isShownBefore(r)
+          if (r.elem.classList.contains('nrn-shown-before') !== carried) r.elem.classList.toggle('nrn-shown-before', carried)
+        })
         // Never remove/re-add the same class on every metadata event. Keep all
         // cards/models for reversible target and NG-setting changes.
         roots.forEach(function(r) {
@@ -17495,6 +17568,7 @@ var CardActions = (function () {
             r.elem.classList.toggle('nrn-autofill-overflow', hide)
           }
         })
+        if (initialized) shownBefore.record([...new Set(visibleCardRoots(roots).filter(function(r) { return !isAdRoot(r) }).map(function(r) { return r.movieId }))])
       }
 
       // -------------------- diagnostics --------------------
@@ -17978,7 +18052,11 @@ var CardActions = (function () {
         var duplicateIds = []
         items.forEach(function(item) {
           if (!item || !item.id) return
-          if (knownMovieIds.has(item.id)
+          if (carriedIds().has(item.id)) {
+            // Still counts as progress through the search (run-loop safeguard).
+            candidatePoolSeen.add(item.id)
+            duplicateIds.push(item.id)
+          } else if (knownMovieIds.has(item.id)
               || candidatePoolSeen.has(item.id)
               || isMovieAlreadyOnPage(item.id)) {
             duplicateIds.push(item.id)
@@ -18718,7 +18796,7 @@ var CardActions = (function () {
           if (model.config.autoFillPagerMode.value === 'off') { restorePagerUi(); return }
           const displayed = new Set(uniqueVisibleRoots(page.movieRoots).map(root => root.movieId))
           const completed = useSnapshot ? [] : journey.update(knownLastPage, function(id) {
-            if (candidateFilter.isRejected(id)) return true
+            if (candidateFilter.isRejected(id) || carriedIds().has(id)) return true
             const movie = model.movies.get(id)
             return movie && movie.metadataSettled && movie.error?.type === 'NO_ERROR' && (movie.ng || displayed.has(id))
           })

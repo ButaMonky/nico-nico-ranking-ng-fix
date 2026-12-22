@@ -66,6 +66,8 @@
           box.append(h('div', {class:'nrn-hm-row' + (active ? ' active' : '')}, h('span', {text:r.label}), h('b', {text:String(r.count)}), b))
         }
         if (counts.excluded) box.append(h('div', {class:'nrn-hm-row'}, h('span', {text:'補充のときに読み込む前に除外'}), h('b', {text:String(counts.excluded)}), h('small', {text:'「すべて表示」で表示'})))
+        const carried = typeof page._autoFillShownBefore === 'function' ? page._autoFillShownBefore() : 0
+        if (carried) box.append(h('div', {class:'nrn-hm-row'}, h('span', {text:'前のページで表示済みのため省略'}), h('b', {text:String(carried)})))
         if (counts.total && typeof NgOwnerList !== 'undefined') {
           box.append(UiKit.menuItem(doc, 'user', 'NGされた投稿者を見る', () => { close(); NgOwnerList.open(page, model) }, 'フォロワー数つき'))
         }

@@ -167,3 +167,54 @@
     }
     return {create,layout,ranges,history,searchKey,settingsKey}
   })()
+
+  // 161.7: 前のページで（補充を含めて）表示した動画を覚え、後のページでは省く。
+  // このタブの sessionStorage に、検索ごとの「ページ番号 → 動画ID」を30分だけ置く。
+  // NG設定では記録を分けない（NGを1件足すたびに忘れて、重複が戻るため）。
+  var ShownBefore = (function() {
+    const storageKey = 'nrn.shownBefore.v1', ttl = 30 * 60 * 1000
+    const pageOf = href => { const n = Number(new URL(href).searchParams.get('page') || 1); return Number.isSafeInteger(n) && n > 0 ? n : 1 }
+    function create(doc, href) {
+      const win = doc.defaultView, key = PagerJourney.searchKey(href), current = pageOf(href)
+      let fallback = {}
+      function load(now = Date.now()) {
+        let all
+        try { all = JSON.parse(win.sessionStorage.getItem(storageKey) || '{}') } catch (_) { all = fallback }
+        for (const k of Object.keys(all || {})) if (!all[k]?.pages || now - all[k].time > ttl) delete all[k]
+        return all || {}
+      }
+      // Fixed when the page opens: what earlier pages of this search showed.
+      const ids = new Set()
+      for (const [number, list] of Object.entries(load()[key]?.pages || {})) {
+        if (Number(number) < current) for (const id of list) if (/^[a-z]{2}\d+$/.test(id)) ids.add(id)
+      }
+      let style = null, saved = ''
+      // CSS first, so native cards do not flash before the script has parsed them.
+      function apply(active) {
+        if (!active || !ids.size) { style?.remove(); style = null; return }
+        if (style?.isConnected) return
+        style = doc.createElement('style')
+        style.id = 'nrn-shown-before-style'
+        style.textContent = [...ids].map(id => '[data-decoration-video-id="' + id + '"][data-anchor-area="main"]:not([data-nrn-autofill="true"]):not([data-anchor-detail="nicoad"])').join(',\n')
+          + ',\n.nrn-shown-before { display:none !important; }'
+        ;(doc.head || doc.documentElement).append(style)
+      }
+      function record(shown) {
+        // React may already be drawing the next page; never file its cards here.
+        const now = win.location.href
+        if (!shown.length || PagerJourney.searchKey(now) !== key || pageOf(now) !== current) return
+        const signature = shown.join()
+        if (signature === saved) return
+        saved = signature
+        const all = load(), entry = all[key] || {pages:{}}
+        entry.pages[current] = shown.slice(0, 1000); entry.time = Date.now()
+        all[key] = entry
+        const keys = Object.keys(all).sort((a,b) => all[b].time - all[a].time)
+        for (const old of keys.slice(8)) delete all[old]
+        fallback = all
+        try { win.sessionStorage.setItem(storageKey, JSON.stringify(all)) } catch (_) {}
+      }
+      return {ids, apply, record, dispose:() => apply(false)}
+    }
+    return {create}
+  })()
