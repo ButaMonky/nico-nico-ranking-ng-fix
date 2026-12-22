@@ -61,7 +61,7 @@
       return {identity:mark,name:owner.name !== null ? mark : null,visibility:owner.visibility !== null ? mark : null}
     }
     // Priority and merge rules live in OwnerResolver; this applies the result.
-    function selectOwner(movie, getContributorBy) {
+    function selectOwner(movie, getContributorBy, movies) {
       const primary = movie._nrnDetailContributor || movie._nrnSearchContributor
       const nameData = movie._nrnOwnerNameSupplement
       const extra = movie._nrnOwnerSupplement
@@ -82,6 +82,7 @@
       const selected = owner ? getContributorBy(owner,movie._nrnContributorSource) : Contributor.NULL
       if (movie.contributor !== selected) movie.contributor = selected
       movie.metadataChanged()
+      movies?.accountStatus?.begin(movie)
     }
     return {
       // Entry point for ID supplements (nicoad: BRUSH-009, snapshot: BRUSH-010).
@@ -100,7 +101,7 @@
           const provenance = ownerEvidence(owner,source,observedAt)
           if (previous && owner.name === null) provenance.name = previous.evidence.name
           movie._nrnOwnerSupplement = {owner:previous ? {...owner,name:owner.name ?? previous.owner.name} : owner,source,at:observedAt,evidence:provenance}
-          selectOwner(movie,getContributorBy)
+          selectOwner(movie,getContributorBy,movies)
           return true
         }
       },
@@ -111,8 +112,9 @@
           const owner = movie?._nrnDetailContributor || movie?._nrnSearchContributor
           if (!movie || !OwnerEvidence.nicoadName(id,data,owner)
               || !Number.isFinite(fetchedAt) || fetchedAt > Date.now() || Date.now()-fetchedAt > 600000) return false
-          movie._nrnOwnerNameSupplement = {id,ownerId:data.ownerId,ownerName:data.ownerName.trim(),fetchedAt}
-          selectOwner(movie,getContributorBy)
+          movie._nrnOwnerNameSupplement = {id,ownerId:data.ownerId,ownerName:data.ownerName.trim(),
+            ...(typeof data.ownerIcon === 'string' && data.ownerIcon ? {ownerIcon:data.ownerIcon} : {}),fetchedAt}
+          selectOwner(movie,getContributorBy,movies)
           return true
         }
       },
@@ -139,7 +141,7 @@
             movie._nrnSearchObservedAt = Date.now()
             movie._nrnSearchOwnerEvidence = evidence
           }
-          selectOwner(movie,getContributorBy)
+          selectOwner(movie,getContributorBy,movies)
         }
       },
       forCompleted(movies) {
@@ -186,7 +188,7 @@
             m._nrnDetailOwnerAt = m._nrnDetailFetchedAt
             m._nrnDetailOwnerEvidence = evidence
           }
-          selectOwner(m,getContributorBy)
+          selectOwner(m,getContributorBy,movies)
           m.setThumbInfoDone()
         }
       },
