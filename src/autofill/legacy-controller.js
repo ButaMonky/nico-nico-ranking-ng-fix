@@ -600,6 +600,7 @@
       // BRUSH-075: rows shown by "NG動画を表示" are on the page and counted there.
       var revealedNgIds = new Set()
       page._autoFillNgExcluded = function() { return Math.max(0, totalCheapPrefilteredNg + totalApiPrefilteredNg - revealedNgIds.size) }
+      page._autoFillNgExcludedItems = function() { return candidateFilter.rejectedItems().filter(function(item) { return !revealedNgIds.has(item.id) }) }
       var nextPageToFetch = page._currentPageNumber + 1
       var fetching = false
       var initialized = false

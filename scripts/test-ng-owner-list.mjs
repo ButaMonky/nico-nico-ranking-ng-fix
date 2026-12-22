@@ -1,0 +1,69 @@
+// NGされた投稿者の一覧: 投稿者ごとにまとまり、フォロワーが多い順に並び、その場で「必ず表示」と
+// その取り消しができること。通信はすべて置き換える（人物と数値は架空）。
+import {readFile} from 'node:fs/promises';
+import {createRequire} from 'node:module';
+import assert from 'node:assert/strict';
+import {build, output} from './build.mjs';
+const require = createRequire(import.meta.url);
+const {chromium} = require(process.env.NRN_PLAYWRIGHT || 'playwright');
+await build();
+const source = await readFile(output, 'utf8');
+const videos = {sm1:['11', '投稿者A'], sm2:['22', '投稿者B'], sm3:['11', '投稿者A'], sm4:['33', '投稿者C']};
+const card = id => `<div data-decoration-video-id="${id}" data-anchor-area="main"><a data-anchor-area="main" href="/watch/${id}">NG対象の動画 ${id}</a></div>`;
+const xml = id => `<nicovideo_thumb_response status="ok"><thumb><video_id>${id}</video_id><title>NG対象の動画 ${id}</title><description>d</description><view_counter>1</view_counter><comment_num>1</comment_num><mylist_counter>1</mylist_counter><length>1:00</length><user_id>${videos[id][0]}</user_id><user_nickname>${videos[id][1]}</user_nickname><tags><tag>A</tag></tags></thumb></nicovideo_thumb_response>`;
+const followers = {11:5, 22:12345};   // 33 は退会（404）
+const browser = await chromium.launch({headless:true, executablePath:process.env.NRN_BROWSER});
+try {
+  const page = await browser.newPage({viewport:{width:1000, height:700}});
+  const errors = [], asked = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const html = `<!doctype html><meta charset="utf-8"><header><form role="search"><input type="search"></form></header><main aria-label="nicovideo-content"><section>${Object.keys(videos).map(card).join('')}</section></main>`;
+  await page.route('**/*', r => r.fulfill({contentType:'text/html; charset=utf-8', body:html}));
+  await page.route('https://nvapi.nicovideo.jp/v1/users/*', r => {
+    const id = r.request().url().split('/').pop();
+    asked.push(id);
+    const headers = {'access-control-allow-origin':'*', 'access-control-allow-headers':'x-frontend-id,x-frontend-version'};
+    if (r.request().method() === 'OPTIONS') return r.fulfill({status:204, headers});
+    if (!(id in followers)) return r.fulfill({status:404, headers, body:'{}'});
+    return r.fulfill({headers, contentType:'application/json', body:JSON.stringify({data:{user:{followerCount:followers[id], nickname:'n' + id}}})});
+  });
+  await page.addInitScript(xmls => {
+    const settings = {ngTitles:'["NG対象"]'};
+    window.GM_getValue = (k, f) => k in settings ? settings[k] : f;
+    window.GM_setValue = (k, v) => { settings[k] = v; }; window.GM_openInTab = () => {};
+    window.GM_xmlhttpRequest = o => {
+      const id = String(o.url).match(/getthumbinfo\/(\w+)/)?.[1];
+      setTimeout(() => o.onload?.({status:id ? 200 : 404, responseText:xmls[id] || ''}), 10);
+      return {abort() {}};
+    };
+  }, Object.fromEntries(Object.keys(videos).map(id => [id, xml(id)])));
+  await page.goto('http://nrn.test/ranking/genre/fixture');
+  await page.addScriptTag({content:source});
+  await page.waitForFunction(() => document.querySelectorAll('[data-decoration-video-id].nrn-hide').length === 4, null, {timeout:10000});
+  await page.waitForTimeout(500);
+  assert.deepEqual(asked, [], 'no follower lookup until the list is opened');
+  await page.locator('#nrn-header-ng-menu').click();
+  await page.getByRole('menuitem', {name:/NGされた投稿者を見る/}).click();
+  await page.waitForFunction(() => document.querySelectorAll('.nrn-ol-followers')[0]?.textContent.includes('12,345'));
+  const names = await page.locator('.nrn-ol-name').allTextContents();
+  assert.deepEqual(names, ['投稿者B', '投稿者A', '投稿者C']);
+  const rows = await page.locator('.nrn-ol-row').allTextContents();
+  assert.match(rows[1], /2本を非表示・タイトル「NG対象」/);
+  assert.match(rows[2], /退会など/);
+  if (process.env.NRN_SHOT) await page.screenshot({path:process.env.NRN_SHOT});
+  await page.getByRole('button', {name:'投稿者Aを必ず表示'}).click();
+  await page.waitForFunction(() => !document.querySelector('[data-decoration-video-id="sm1"]').classList.contains('nrn-hide')
+    && !document.querySelector('[data-decoration-video-id="sm3"]').classList.contains('nrn-hide'));
+  assert.equal(await page.locator('.nrn-ol-row.allowed').count(), 1);
+  await page.getByRole('button', {name:'投稿者Aの必ず表示を戻す'}).click();
+  await page.waitForFunction(() => document.querySelector('[data-decoration-video-id="sm1"]').classList.contains('nrn-hide'));
+  // 開き直しても取り直さない
+  const count = asked.length;
+  await page.keyboard.press('Escape');
+  await page.locator('#nrn-header-ng-menu').click();
+  await page.getByRole('menuitem', {name:/NGされた投稿者を見る/}).click();
+  await page.waitForTimeout(300);
+  assert.equal(asked.length, count);
+  assert.deepEqual(errors, []);
+  console.log('NG owner list PASS');
+} finally { await browser.close(); }
