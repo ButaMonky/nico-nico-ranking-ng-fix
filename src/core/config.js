@@ -132,7 +132,6 @@
       })()
       this.addToNgLockedTags = store('addToNgLockedTags', false);
       this.unknownContributorMovieVisible = store('unknownContributorMovieVisible', true);
-      this.ngDeletedAccountMovies = store('ngDeletedAccountMovies', true);
       // 161.8: フォロワーがこの人数を超える投稿者を隠していたら警告する
       this.followerWarnEnabled = store('followerWarnEnabled', true);
       this.followerWarnThreshold = store('followerWarnThreshold', 10);
@@ -240,7 +239,6 @@
         this.ngChannelIds.sync(),
         this.addToNgLockedTags.sync(),
         this.unknownContributorMovieVisible.sync(),
-        this.ngDeletedAccountMovies.sync(),
         this.followerWarnEnabled.sync(),
         this.followerWarnThreshold.sync(),
         this.followerWarnIgnoreIds.sync(),
