@@ -83,6 +83,8 @@
         delete model.config._nrnDiagnosticHook
         delete page._refreshPagerAnnotations
         delete page._onAutoFillRootsChanged
+        delete page._autoFillShownBefore
+        shownBefore?.dispose()
         if (typeof restorePagerUi === 'function') restorePagerUi()
       }
       var LOG = '[NicoNicoRankingNG autoFill ' + NRN_VERSION + ']'
@@ -95,6 +97,7 @@
       // -------------------- utility --------------------
       var sourceHref = page._sourceUrl || location.href
       var journey = PagerJourney.create(page, model.config, sourceHref)
+      var shownBefore = ShownBefore.create(page.doc, sourceHref)
       var requestScope = setupAutoFill.sequence = (setupAutoFill.sequence || 0) + 1
       var gmRequest = function(options) {
         return new Promise(function(resolve, reject) {
@@ -799,6 +802,17 @@
 
       // Physical slots and unique video IDs are deliberately separate. Native
       // ads may show the same video as an ordinary card and still occupy a slot.
+      // 161.7: cards already shown on an earlier page of this search.
+      var carriedIds = function() { return autoFillActive() ? shownBefore.ids : new Set() }
+      var isAdRoot = function(r) { return r.elem.dataset.anchorDetail === 'nicoad' }
+      var isShownBefore = function(r) {
+        return r.elem.dataset.nrnAutofill !== 'true' && !isAdRoot(r) && carriedIds().has(r.movieId)
+      }
+      page._autoFillShownBefore = function() {
+        return new Set(currentOriginalRootCandidates().filter(isShownBefore).map(function(r) { return r.movieId })).size
+      }
+      shownBefore.apply(autoFillActive())
+
       var visibleCardRoots = function(roots, ignoreOverflow) {
         var seen = new Set()
         return roots.filter(function(r) {
@@ -812,6 +826,7 @@
           // NG videos ("NG動画を表示") must not fill the target or let the
           // target hide anything, so NG cards are never counted here.
           if (movie.ng) return false
+          if (isShownBefore(r)) return false
           if (r.elem.classList.contains('nrn-hide')) return false
           if (r.elem.classList.contains('nrn-autofill-pending')) return false
           if (!ignoreOverflow && r.elem.classList.contains('nrn-autofill-overflow')) return false
@@ -873,6 +888,11 @@
           var slots = Math.max(0, targetCount() - visibleCardRoots(originals, true).length)
           visibleCardRoots(injected, true).slice(slots).forEach(function(r) { overflow.add(r.elem) })
         }
+        shownBefore.apply(autoFillActive())
+        originals.forEach(function(r) {
+          var carried = isShownBefore(r)
+          if (r.elem.classList.contains('nrn-shown-before') !== carried) r.elem.classList.toggle('nrn-shown-before', carried)
+        })
         // Never remove/re-add the same class on every metadata event. Keep all
         // cards/models for reversible target and NG-setting changes.
         roots.forEach(function(r) {
@@ -881,6 +901,7 @@
             r.elem.classList.toggle('nrn-autofill-overflow', hide)
           }
         })
+        if (initialized) shownBefore.record([...new Set(visibleCardRoots(roots).filter(function(r) { return !isAdRoot(r) }).map(function(r) { return r.movieId }))])
       }
 
       // -------------------- diagnostics --------------------
@@ -1364,7 +1385,11 @@
         var duplicateIds = []
         items.forEach(function(item) {
           if (!item || !item.id) return
-          if (knownMovieIds.has(item.id)
+          if (carriedIds().has(item.id)) {
+            // Still counts as progress through the search (run-loop safeguard).
+            candidatePoolSeen.add(item.id)
+            duplicateIds.push(item.id)
+          } else if (knownMovieIds.has(item.id)
               || candidatePoolSeen.has(item.id)
               || isMovieAlreadyOnPage(item.id)) {
             duplicateIds.push(item.id)
