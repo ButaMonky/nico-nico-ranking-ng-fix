@@ -55,7 +55,7 @@
           if (url.origin !== 'https://www.nicovideo.jp' || (url.pathname !== '/watch/' + id && url.pathname !== '/shorts/' + id)) return null
         } catch (_) { return null }
       }
-      const candidate = normalize({type:'user',id:data.ownerId,name:data.ownerName})
+      const candidate = normalize({type:'user',id:data.ownerId,name:data.ownerName,iconUrl:data.ownerIcon})
       return same(owner,candidate) ? candidate : null
     }
     function initialDocument(doc) {

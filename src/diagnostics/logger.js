@@ -10,7 +10,7 @@
     const clone = value => JSON.parse(JSON.stringify(value))
     const number = value => typeof value === 'number' && Number.isFinite(value) ? Math.max(0,Math.round(value)) : null
     const fields = ['ownerId','ownerType','ownerName','ownerVisibility','tags','lockedTags','description']
-    const kinds = ['detail','page','snapshot','adsThanks','adsDecoration','ownerName','other']
+    const kinds = ['detail','page','snapshot','adsThanks','adsDecoration','ownerName','userStatus','other']
     const outcomes = ['ok','http','network','timeout','aborted','invalid','apiFailure']
     const phases = ['starting','waiting-dom','initial-ng','validating-api','fetching','ng-check','adding','completed','stopped','error','disabled','disposed']
     const runtimeKeys = ['visibleTotal','visibleOriginal','visibleInjected','originalNg','injectedNg','pending',
