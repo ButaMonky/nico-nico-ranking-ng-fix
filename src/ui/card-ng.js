@@ -2,6 +2,7 @@
   // 【ファイル】src/ui/card-ng.js
   // 【役割】動画カードからNGを足す操作。
   //         ・本家のボタン列（あとで見る・…・音量）の下に出す「NG」ボタン（N キーでも開く）
+  //         ・その左の「タグ」ボタン（タグと投稿者の一覧。1回押すだけで NG／必ず表示 を登録・解除）
   //         ・NGメニュー（投稿者／タグ／タイトルの言葉／この動画／視聴済み／組み合わせ）
   //         ・タグ・タイトルの言葉・投稿者を選ぶシート、追加後の「元に戻す」お知らせ
   // 【定義する名前】CardNg
@@ -10,17 +11,25 @@
   // ────────────────────────────────────────────────────────────
   var CardNg = (function() {
     const CSS = `
-.nrn-cn-btn { position:absolute; right:6px; top:68px; z-index:4; width:28px; height:28px; padding:0; border:0; border-radius:4px;
+.nrn-cn-btn, .nrn-cn-tagbtn { position:absolute; right:6px; top:68px; z-index:4; width:28px; height:28px; padding:0; border:0; border-radius:4px;
   background:rgba(154,27,48,.85); color:#fff; font:700 11px/28px inherit; font-family:inherit; cursor:pointer; opacity:0; pointer-events:none; transition:opacity .15s; }
 .nrn-cn-btn:hover, .nrn-cn-btn[aria-expanded="true"] { background:#9a1b30; }
-.nrn-cn-btn:focus-visible { opacity:1; pointer-events:auto; outline:2px solid #fff; outline-offset:1px; }
-[data-nrn-ng-button="always"] .nrn-cn-btn,
-[data-nrn-ng-button="hover"] [data-decoration-video-id]:hover .nrn-cn-btn,
-[data-nrn-ng-button="hover"] [data-decoration-video-id]:focus-within .nrn-cn-btn,
-.nrn-cn-btn[aria-expanded="true"] { opacity:1; pointer-events:auto; }
-@media (hover: none) { [data-nrn-ng-button="hover"] .nrn-cn-btn { opacity:1; pointer-events:auto; } }
-[data-nrn-ng-button="off"] .nrn-cn-btn:not(:focus-visible):not([aria-expanded="true"]) { display:none; }
-.nrn-cn-hint { position:absolute; right:40px; z-index:5; padding:6px 8px; border-radius:4px; background:#1f2328; color:#fff; font-size:12px; white-space:nowrap; pointer-events:none; }
+.nrn-cn-tagbtn { right:38px; width:36px; background:rgba(31,35,40,.85); }
+.nrn-cn-tagbtn:hover, .nrn-cn-tagbtn[aria-expanded="true"] { background:#1f2328; }
+.nrn-cn-btn:focus-visible, .nrn-cn-tagbtn:focus-visible { opacity:1; pointer-events:auto; outline:2px solid #fff; outline-offset:1px; }
+[data-nrn-ng-button="always"] :is(.nrn-cn-btn, .nrn-cn-tagbtn),
+[data-nrn-ng-button="hover"] [data-decoration-video-id]:hover :is(.nrn-cn-btn, .nrn-cn-tagbtn),
+[data-nrn-ng-button="hover"] [data-decoration-video-id]:focus-within :is(.nrn-cn-btn, .nrn-cn-tagbtn),
+.nrn-cn-btn[aria-expanded="true"], .nrn-cn-tagbtn[aria-expanded="true"] { opacity:1; pointer-events:auto; }
+@media (hover: none) { [data-nrn-ng-button="hover"] :is(.nrn-cn-btn, .nrn-cn-tagbtn) { opacity:1; pointer-events:auto; } }
+[data-nrn-ng-button="off"] :is(.nrn-cn-btn, .nrn-cn-tagbtn):not(:focus-visible):not([aria-expanded="true"]) { display:none; }
+.nrn-cn-quick { width:320px; max-width:calc(100vw - 32px); }
+.nrn-cn-qrow { display:flex; align-items:center; gap:6px; min-height:34px; padding:0 12px; border-top:1px solid var(--nrn-ui-line); font-size:13px; }
+.nrn-cn-qrow > span:first-child { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:flex; align-items:center; gap:4px; }
+.nrn-cn-q { height:24px; padding:0 8px; border-radius:4px; border:1px solid var(--nrn-ui-line); background:transparent; color:var(--nrn-ui-sub); font:inherit; font-size:11px; cursor:pointer; white-space:nowrap; }
+.nrn-cn-q.ng[aria-pressed="true"] { border-color:var(--nrn-ui-ng); background:var(--nrn-ui-ng-soft); color:var(--nrn-ui-ng); font-weight:700; }
+.nrn-cn-q.allow[aria-pressed="true"] { border-color:var(--nrn-ui-ok); background:var(--nrn-ui-ok-soft); color:var(--nrn-ui-ok); font-weight:700; }
+.nrn-cn-hint { position:absolute; right:78px; z-index:5; padding:6px 8px; border-radius:4px; background:#1f2328; color:#fff; font-size:12px; white-space:nowrap; pointer-events:none; }
 .nrn-cn-tagrow { display:flex; align-items:center; gap:10px; min-height:38px; padding:0 16px; border-top:1px solid var(--nrn-ui-line); font-size:14px; }
 .nrn-cn-tagrow > label { flex:1; display:flex; align-items:center; gap:10px; cursor:pointer; min-width:0; }
 .nrn-cn-tagrow small { color:var(--nrn-ui-sub); font-size:11px; white-space:nowrap; }
@@ -187,6 +196,59 @@
         update()
       })
     }
+    // タグと投稿者の一覧。押すと登録、もう一度押すと解除。
+    function quickPanel(page, config, movie, anchor) {
+      const doc = page.doc, h = (...a) => UiKit.h(doc, ...a)
+      ensureCss(doc)
+      const box = h('div', {class:'nrn-cn-quick'})
+      let pop = null
+      const has = (store, value) => config[store].set.has(typeof value === 'string' && /Tags$/.test(store) ? upper(value) : value)
+      const toggle = (kind, store, value, text, label, add) => {
+        const on = has(store, value)
+        const button = h('button', {type:'button', class:'nrn-cn-q ' + kind, 'aria-pressed':String(on), 'aria-label':text + 'を' + label, text:label})
+        button.addEventListener('click', async () => {
+          if (on) { await NgActions.undo(config, {store, value}); render(); return }
+          const result = await add()
+          // NGにするとカードが隠れるので一覧は閉じる
+          if (kind === 'ng') pop.close(); else render()
+          if (!result?.changed) return
+          if (kind === 'ng') announce(page, config, [result])
+          else UiKit.toast(doc, '「' + text + '」は必ず表示します', [{label:'元に戻す', icon:'undo', run: () => result.undo()}], 6000)
+        })
+        return button
+      }
+      const row = (name, ...children) => h('div', {class:'nrn-cn-qrow'}, h('span', {title:name}, ...children[0]), ...children.slice(1))
+      function render() {
+        box.textContent = ''
+        const owner = movie.contributor
+        box.append(h('div', {class:'nrn-ui-caption', text:'投稿者'}))
+        if (owner && owner.type !== 'unknown') {
+          const channel = owner.type === 'channel', id = OwnerId.safe(owner.id) ?? OwnerId.canonical(owner.id)
+          const name = owner.name || String(owner.id)
+          box.append(row(name, [name],
+            toggle('ng', channel ? 'ngChannelIds' : 'ngUserIds', id, name, 'NG', () => NgActions.addOwner(config, owner, 'id')),
+            toggle('allow', channel ? 'allowChannelIds' : 'allowUserIds', id, name, '必ず表示', () => NgActions.addAllowOwner(config, owner))))
+        } else box.append(h('div', {class:'nrn-cn-qrow'}, h('span', {text:'確認中…'})))
+        box.append(h('div', {class:'nrn-ui-caption', text:'タグ'}))
+        if (movie.metadata?.tags !== 'known') box.append(h('div', {class:'nrn-cn-qrow'}, h('span', {text:movie.thumbInfoDone ? 'タグを取得できませんでした' : 'タグを取得中…'})))
+        else if (!movie.tags.length) box.append(h('div', {class:'nrn-cn-qrow'}, h('span', {text:'タグはありません'})))
+        else for (const tag of movie.tags) {
+          box.append(row(tag.name, [tag.lock ? UiKit.icon(doc, 'lock', 11) : null, tag.name],
+            toggle('ng', 'ngTags', tag.name, tag.name, 'NG', () => NgActions.addTag(config, tag.name, false)),
+            toggle('allow', 'allowTags', tag.name, tag.name, '必ず表示', () => NgActions.addAllowTag(config, tag.name))))
+        }
+        pop?.place()
+      }
+      render()
+      anchor.setAttribute('aria-expanded', 'true')
+      pop = UiKit.popover(anchor, box, {role:'dialog', alignRight:true, onClose: () => {
+        anchor.setAttribute('aria-expanded', 'false')
+        movie.off('metadataChanged', render); movie.off('thumbInfoDone', render); movie.off('contributorChanged', render)
+      }})
+      movie.on('metadataChanged', render).on('thumbInfoDone', render).on('contributorChanged', render)
+      if (movie.metadata?.tags !== 'known') movie.requestDetails()
+      return pop
+    }
     function openMenu(page, config, movie, anchor) {
       const doc = page.doc, h = (...a) => UiKit.h(doc, ...a)
       ensureCss(doc)
@@ -231,13 +293,20 @@
       doc.documentElement.dataset.nrnNgButton = config.ngButtonMode?.value || 'hover'
       const btn = UiKit.h(doc, 'button', {type:'button', class:'nrn-cn-btn', 'aria-haspopup':'menu', 'aria-expanded':'false', 'aria-label':'NGメニュー（このスクリプト）', title:'NGメニュー（N キー）', text:'NG'})
       btn.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); openMenu(page, config, movie, btn) })
+      const tagBtn = UiKit.h(doc, 'button', {type:'button', class:'nrn-cn-tagbtn', 'aria-haspopup':'dialog', 'aria-expanded':'false', 'aria-label':'タグと投稿者を表示', title:'タグと投稿者を表示', text:'タグ'})
+      let quick = null
+      tagBtn.addEventListener('click', e => {
+        e.preventDefault(); e.stopPropagation()
+        if (quick && !quick.closed) quick.close(); else quick = quickPanel(page, config, movie, tagBtn)
+      })
       // 本家のボタン列（あとで見る・…・音量）の真下に置く。列が無ければ2つ分の高さ。
       const place = () => {
         const host = CardBadges.thumbHost(root.elem)
-        if (btn.parentNode !== host) { host.classList.add('nrn-cb-host'); host.append(btn) }
+        if (btn.parentNode !== host || tagBtn.parentNode !== host) { host.classList.add('nrn-cb-host'); host.append(btn, tagBtn) }
         const column = host.querySelector('[data-scope="presence"][data-part="root"], .nrn-card-actions')
         if (column && column !== btn.parentNode && column.offsetHeight) btn.style.top = (column.offsetTop + column.offsetHeight + 4) + 'px'
         else btn.style.removeProperty('top')
+        tagBtn.style.top = btn.style.top
       }
       let timer = null
       const enter = () => {
@@ -256,7 +325,7 @@
       root.elem.addEventListener('focusin', place)
       place()
       root._openNgMenu = () => { place(); return openMenu(page, config, movie, btn) }
-      root._disposeCardNg = () => { leave(); btn.remove(); root.elem.removeEventListener('pointerenter', enter); root.elem.removeEventListener('pointerleave', leave); root.elem.removeEventListener('focusin', place) }
+      root._disposeCardNg = () => { leave(); quick?.close(); btn.remove(); tagBtn.remove(); root.elem.removeEventListener('pointerenter', enter); root.elem.removeEventListener('pointerleave', leave); root.elem.removeEventListener('focusin', place) }
     }
     // N キー: フォーカスのあるカードのNGメニュー
     function installKeys(page) {
@@ -279,5 +348,5 @@
       config?.legacyInfoPaneEnabled?.on('changed', legacy)
       return () => { doc.removeEventListener('keydown', onKey); config?.ngButtonMode?.off('changed', mode); config?.legacyInfoPaneEnabled?.off('changed', legacy) }
     }
-    return {attach, installKeys, openMenu, openSettings, segments, tagSheet, titleSheet, ownerSheet, CSS}
+    return {attach, installKeys, quickPanel, openMenu, openSettings, segments, tagSheet, titleSheet, ownerSheet, CSS}
   })()
