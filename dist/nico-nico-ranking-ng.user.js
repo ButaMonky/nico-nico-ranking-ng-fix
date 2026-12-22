@@ -5,7 +5,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.6
+// @version      161.8
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -209,7 +209,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.6'
+  var NRN_VERSION = '161.8'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -5919,7 +5919,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
           <div class=row data-keywords="ユーザー チャンネル 投稿者"><label>表示する投稿者の種類 <select id=visibleContributorType><option value=all>すべて</option><option value=user>ユーザーだけ</option><option value=channel>チャンネルだけ</option></select></label></div>
           <div class=row><label><input type=checkbox id=unknownContributorMovieVisible>投稿者が分からない動画を表示する</label></div>
           <div class=row data-keywords="削除 退会 アカウント 投稿者 検索妨害 NG"><label><input type=checkbox id=ngDeletedAccountMovies>削除されたアカウントが投稿した動画をNGにする</label><span class=newBadge>新しい</span></div>
-          <div class=hint>投稿者が取れない動画だけ、広告情報から投稿者を特定して、アカウントが残っているかを確かめます。確かめられないときは隠しません。「動画詳細情報を取得する」がOFFだと働きません。</div>
+          <div class=hint>投稿者が非公開・取得できない動画だけ、広告情報から投稿者を特定して、アカウントが残っているかを確かめます。確かめられないときは隠しません。</div>
         </div>
       </details>
       <details class=card open>
@@ -6161,7 +6161,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
     spaNavigationFix: '画面を再読み込みせず、検索結果の切り替わりに合わせて古い処理を終了しNG判定を開始します。SPA利用時は本来のページ番号リンクを維持します。',
     developerMode: '不具合を調べるためのログをコンソールに表示します。通常はOFFで使えます。他の拡張機能やニコニコ本体のログには影響しません。',
     developerDiagnosticMode: '軽量はローカル監査のみ、完全はAPI通信を含む3方式比較、手動のみはボタンを押した時だけ診断します。',
-    ngDeletedAccountMovies: '退会などで削除されたアカウントの動画を隠します。投稿者が取れない動画だけを追加で確かめます。',
+    ngDeletedAccountMovies: '退会などで削除されたアカウントの動画を隠します。投稿者が非公開・取得できない動画だけを追加で確かめます。',
     ngLockedTagCountEnabled: 'ロックされたタグ数がしきい値以上の動画をNGにします。',
     ngLockedTagCountThreshold: 'NGにするロックタグ数の境界です。例：11なら11個以上の動画が対象です。タグの内容は問いません。',
     advancedNgRulesEnabled: '複数の条件を組み合わせます。AND＝すべて満たす、OR＝どれか満たす、NOT＝結果を反転。例：タイトルに「実況」を含み、ロックタグが11個以上。必要な情報が取得できない条件は保留し、NOTでも勝手にNGにしません。',
@@ -13578,8 +13578,9 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
   // 【役割】削除されたアカウントの投稿かを確かめる（NG条件「削除されたアカウント」）。
   // 【定義する名前】AccountStatus
   // ────────────────────────────────────────────────────────────
-  // getthumbinfo は退会した投稿者の動画に user_id を返さない。ただし同じことは
-  // 他の理由でも起こり得るので、それだけでは削除と判断しない。
+  // getthumbinfo は退会した投稿者の動画に user_id を返さない。検索結果では同じ動画の
+  // 投稿者が「非公開」（IDあり・名前なし）になる。どちらも他の理由でも起こり得るので、
+  // それだけでは削除と判断しない。
   // 投稿者IDを nicoad（広告情報）などから得て、ユーザー情報APIが
   // 「404 かつ errorCode NOT_FOUND」を返したときだけ削除とする（2026-12-22確認）。
   // 通信の失敗やほかの応答は「分からない」のままで、隠さない。
@@ -13616,23 +13617,30 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       const applySupplement = ThumbInfoListener.forSupplement(movies)
       let disposed = false
       const enabled = () => Boolean(movies.config.ngDeletedAccountMovies?.value)
-      // 詳細取得が成功したのに投稿者が無いユーザー投稿動画だけを調べる。
-      const target = movie => Boolean(movie && videoIdPattern.test(movie.id)
-        && movie._nrnDetailAnswered && !movie._nrnDetailContributor && !movie.ownerDeleted)
+      // 調べるのはユーザー投稿動画のうち、検索結果で投稿者が非公開のものと、
+      // 詳細取得が成功したのに投稿者が無いものだけ。前者は詳細取得を待たない
+      // （タグのNGなどが無いと、詳細はそもそも取得されない）。
+      const target = movie => Boolean(movie && videoIdPattern.test(movie.id) && !movie.ownerDeleted
+        && !movie._nrnDetailContributor
+        && (movie._nrnDetailAnswered || movie._nrnSearchContributor?.visibility === 'hidden'))
       async function begin(movie) {
         if (disposed || !enabled() || !target(movie) || movie._nrnAccountPending) return
-        // すでに別の条件で隠れている動画には通信しない（詳細を開いたときは調べる）。
-        if (movie.ng && !movie._detailsRequested) return
+        // 別の条件で隠れている動画も調べる。隠した動画を表示したときに名前が出るように。
         const known = movie._nrnSearchContributor || movie._nrnOwnerSupplement?.owner
         if (known && known.type !== 'user') return
         const key = movie.id + ':' + (known?.id ?? '')
         if (attempted.has(key)) return
         attempted.add(key)
         movie._nrnAccountPending = true
-        let userId = known?.id ?? null
         try {
+          // 保存済みの詳細と名前は、この直後に反映される。反映を待ってから調べる。
+          await new Promise(resolve => setTimeout(resolve,0))
+          if (disposed || movie._nrnDetailContributor) return
+          const now = movie._nrnSearchContributor || movie._nrnOwnerSupplement?.owner
+          if (now && now.type !== 'user') return
+          let userId = now?.id ?? null
           // 名前と画像も広告情報から取り込む（削除後はここにしか残らない）。
-          if (!known || known.name == null || !known.iconUrl) {
+          if (!movie.owner?.name) {
             const result = await ownerNames?.getData(movie.id,'ownerId').catch(() => null)
             const data = result?.data
             if (disposed) return
