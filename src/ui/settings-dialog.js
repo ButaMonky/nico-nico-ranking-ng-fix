@@ -144,11 +144,11 @@
       initCheckbox(config, doc, 'descriptionTogglable')
       initCheckbox(config, doc, 'addToNgLockedTags')
       initCheckbox(config, doc, 'unknownContributorMovieVisible')
-      initCheckbox(config, doc, 'ngDeletedAccountMovies')
       initCheckbox(config, doc, 'ngLockedTagCountEnabled')
       initNumberInput(config, doc, 'ngLockedTagCountThreshold', 1, 11)
       // The rule editor owns this checkbox; edits remain drafts until Apply.
       initCheckbox(config, doc, 'autoFillEnabled')
+      initCheckbox(config, doc, 'autoFillPrefetch')
       initNumberInput(config, doc, 'autoFillTargetCount', 1)
       initNumberInput(config, doc, 'autoFillMaxExtraPages', 0)
       initSelect(config, doc, 'autoFillInfoMode')
@@ -371,6 +371,10 @@
           if (operator === 'eq') return '動画IDが完全一致（=）'
           if (operator === 'neq') return '動画IDが完全一致しない（≠）'
         }
+        if (field === 'ownerDeleted') {
+          if (operator === 'isTrue') return '削除されている'
+          if (operator === 'isFalse') return '残っている'
+        }
         if (field === 'selfAdIdMatch') {
           if (operator === 'isTrue') return '一致する（高信頼）'
           if (operator === 'isFalse') return '一致しない'
@@ -421,6 +425,10 @@
             && operator === 'neq')
           return '文字列全体が完全一致しない場合に一致します。'
 
+        if (field === 'ownerDeleted') {
+          return (operator === 'isTrue' ? '投稿者のアカウントが削除されている' : '投稿者のアカウントが残っている')
+            + '場合に一致します。このルールを使うと、投稿者が非公開・取得できない動画はアカウントの有無を確かめます。確かめられないときは保留します。'
+        }
         if (field === 'selfAdIdMatch' && operator === 'isTrue')
           return '広告者ユーザーIDと投稿者ユーザーIDが同じ場合に一致します。ID比較なので高信頼です。'
         if (field === 'selfAdNameMatch' && operator === 'isTrue')
@@ -445,7 +453,7 @@
         }
         if (operator === 'notExists') {
           if (field === 'userId' || field === 'contributorId')
-            return '詳細情報の取得完了後もIDがない場合に一致します。退会済みかどうかは判定しません。通信エラー・詳細の未取得は保留します。'
+            return '詳細情報の取得完了後もIDがない場合に一致します。退会済みかどうかは「投稿者のアカウント」の条件で判定します。通信エラー・詳細の未取得は保留します。'
           if (field === 'tag') return 'タグが1個も付いていない場合に一致します。'
           if (field === 'lockedTag') return 'ロック済みタグが1個もない場合に一致します。'
           return 'その情報が空、または取得できない場合に一致します。'
@@ -894,8 +902,6 @@
           <div class=row data-keywords="閲覧済み 視聴済み 見た 縮小"><label>見たことがある動画 <select id=visitedMovieViewMode><option value=doNothing>普通に表示</option><option value=reduce>縮小</option><option value=hide>非表示</option></select></label></div>
           <div class=row data-keywords="ユーザー チャンネル 投稿者"><label>表示する投稿者の種類 <select id=visibleContributorType><option value=all>すべて</option><option value=user>ユーザーだけ</option><option value=channel>チャンネルだけ</option></select></label></div>
           <div class=row><label><input type=checkbox id=unknownContributorMovieVisible>投稿者が分からない動画を表示する</label></div>
-          <div class=row data-keywords="削除 退会 アカウント 投稿者 検索妨害 NG"><label><input type=checkbox id=ngDeletedAccountMovies>削除されたアカウントが投稿した動画をNGにする</label><span class=newBadge>新しい</span></div>
-          <div class=hint>投稿者が非公開・取得できない動画だけ、広告情報から投稿者を特定して、アカウントが残っているかを確かめます。確かめられないときは隠しません。</div>
         </div>
       </details>
       <details class=card open>
@@ -928,6 +934,7 @@
         <summary>補充のしかた</summary>
         <div class=sectionBody>
           <div class=row><label><input type=checkbox id=autoFillEnabled>自動で補充する（NGで減った分を次のページから補う）</label></div>
+          <div class=row><label><input type=checkbox id=autoFillPrefetch>次のページの分も先に読み込んでおく</label></div>
           <div class=grid2>
             <div class=row><label>通常の動画がこの数になるまで補充 <input type=number id=autoFillTargetCount min=1> 件</label></div>
             <div class=row><label>先読みの上限 <input type=number id=autoFillMaxExtraPages min=0> 単位</label><small>0=無制限</small></div>
@@ -1116,6 +1123,7 @@
 
   var help = {
     autoFillEnabled: 'NGで減った分を、次のページから自動で補います。OFFでは現在のページだけをNG判定します。',
+    autoFillPrefetch: '今のページの補充が終わったら、次の1ページ分の検索結果と動画詳細を先に読み込みます。次のページがすぐ揃います。通信はその分増えます。自動で補充がONで、ページ移動の高速化が使える画面だけで働きます。',
     autoFillTargetCount: '自動継ぎ足しで補充する目標です。NGではない動画がこの数になるまで次のページから追加します。表示する数を決める設定ではありません：ページ本来の動画は数に関係なく全部表示し、「NG動画を表示」のときもNG動画は数えません。ランキングでは使いません。',
     autoFillMaxExtraPages: '1回の検索で追加取得してよい上限です。少なくすると通信量を抑えられます。0は制限なしなので、NGが多い検索では取得が長く続くことがあります。',
     autoFillInfoMode: '従来方式はニコニコのページ順を使います。API方式はまとめて候補を取得しますが、検索条件や並び順を再現できない場合は従来方式に戻ります。「同じ投稿者の動画数」を使う場合も従来方式です。変更は次の検索移動または再読み込みから反映します。',
@@ -1137,7 +1145,6 @@
     spaNavigationFix: '画面を再読み込みせず、検索結果の切り替わりに合わせて古い処理を終了しNG判定を開始します。SPA利用時は本来のページ番号リンクを維持します。',
     developerMode: '不具合を調べるためのログをコンソールに表示します。通常はOFFで使えます。他の拡張機能やニコニコ本体のログには影響しません。',
     developerDiagnosticMode: '軽量はローカル監査のみ、完全はAPI通信を含む3方式比較、手動のみはボタンを押した時だけ診断します。',
-    ngDeletedAccountMovies: '退会などで削除されたアカウントの動画を隠します。投稿者が非公開・取得できない動画だけを追加で確かめます。',
     ngLockedTagCountEnabled: 'ロックされたタグ数がしきい値以上の動画をNGにします。',
     ngLockedTagCountThreshold: 'NGにするロックタグ数の境界です。例：11なら11個以上の動画が対象です。タグの内容は問いません。',
     advancedNgRulesEnabled: '複数の条件を組み合わせます。AND＝すべて満たす、OR＝どれか満たす、NOT＝結果を反転。例：タイトルに「実況」を含み、ロックタグが11個以上。必要な情報が取得できない条件は保留し、NOTでも勝手にNGにしません。',

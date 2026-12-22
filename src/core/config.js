@@ -132,18 +132,20 @@
       })()
       this.addToNgLockedTags = store('addToNgLockedTags', false);
       this.unknownContributorMovieVisible = store('unknownContributorMovieVisible', true);
-      this.ngDeletedAccountMovies = store('ngDeletedAccountMovies', true);
       // 161.8: フォロワーがこの人数を超える投稿者を隠していたら警告する
       this.followerWarnEnabled = store('followerWarnEnabled', true);
       this.followerWarnThreshold = store('followerWarnThreshold', 10);
       // 「今後は表示しない」にした投稿者。フォロワーが多くても警告しない（NGの設定は変えない）。
       this.followerWarnIgnoreIds = arrayStore('followerWarnIgnoreIds');
+      // 投稿者一覧で、IDでNGした投稿者も出すか
+      this.ownerListShowListed = store('ownerListShowListed', false);
       this.ngLockedTagCountEnabled = store('ngLockedTagCountEnabled', false);
       this.ngLockedTagCountThreshold = store('ngLockedTagCountThreshold', 5);
       // v11: 複合NGルール。ルール間OR / ルール内AND。
       this.advancedNgRulesEnabled = store('advancedNgRulesEnabled', false);
       this.advancedNgRulesJson = store('advancedNgRulesJson', '[]');
       this.autoFillEnabled = store('autoFillEnabled', false);
+      this.autoFillPrefetch = store('autoFillPrefetch', true);
       this.autoFillTargetCount = store('autoFillTargetCount', 36);
       this.autoFillMaxExtraPages = store('autoFillMaxExtraPages', 5);
       // v9: 自動継ぎ足しの取得/判定方式
@@ -239,15 +241,16 @@
         this.ngChannelIds.sync(),
         this.addToNgLockedTags.sync(),
         this.unknownContributorMovieVisible.sync(),
-        this.ngDeletedAccountMovies.sync(),
         this.followerWarnEnabled.sync(),
         this.followerWarnThreshold.sync(),
         this.followerWarnIgnoreIds.sync(),
+        this.ownerListShowListed.sync(),
         this.ngLockedTagCountEnabled.sync(),
         this.ngLockedTagCountThreshold.sync(),
         this.advancedNgRulesEnabled.sync(),
         this.advancedNgRulesJson.sync(),
         this.autoFillEnabled.sync(),
+        this.autoFillPrefetch.sync(),
         this.autoFillTargetCount.sync(),
         this.autoFillMaxExtraPages.sync(),
         this.autoFillInfoMode.sync(),

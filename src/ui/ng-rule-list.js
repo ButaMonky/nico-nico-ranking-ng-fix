@@ -109,6 +109,7 @@
     // Plain-language sentence for a compound expression.
     const condText = function(c) {
       const v = String(c.value == null ? '' : c.value)
+      if (c.field === 'ownerDeleted') return (c.not !== (c.operator === 'isFalse')) ? '投稿者のアカウントが残っている' : '投稿者のアカウントが削除されている'
       const meta = AdvancedNgRules.FIELD_META[c.field]
       const label = meta ? meta.label.replace(/^🔒\s*/, '') : c.field
       let t

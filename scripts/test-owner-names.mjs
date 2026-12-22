@@ -41,7 +41,7 @@ try {
    };
    window.fetch=async(url,{credentials})=>{
     if(credentials!=='omit')throw Error('unexpected credentials');
-    // 161.5: 投稿者が無い動画はアカウントの有無も確かめる（nicoad の回数には数えない）。
+    // 161.10: アカウント確認は条件に使うルールがあるときだけ（nicoad の回数には数えない）。
     if(url.startsWith('https://nvapi.nicovideo.jp/v1/users/')){window.userCalls++;return {ok:true,status:200,url,text:async()=>JSON.stringify({meta:{status:200}})};}
     ownerCalls++;
     const result={ok:true,status:200,url,text:async()=>JSON.stringify({data:{id:'sm12345678',ownerId:55,ownerName:'restored synthetic account',decoration:'none'}})};
@@ -148,8 +148,7 @@ try {
  assert.deepEqual(await page.evaluate(()=>[detailCalls,ownerCalls]),[1,1],'missing owner detail triggers exactly one display recovery lookup');
  assert.equal(await page.evaluate(()=>testModel.movies.get('sm12345678').ownerResolution.source),'nicoad');
  assert.equal(await page.evaluate(()=>testModel.movies.get('sm12345678')._nrnOwnerNameSource),'nicoad');
- await page.waitForFunction(()=>userCalls===1);
- assert.equal(await page.evaluate(()=>testModel.movies.get('sm12345678').ng),false,'an existing account is not hidden as deleted');
+ assert.equal(await page.evaluate(()=>userCalls),0,'accounts are not checked unless a rule asks');
  await page.locator('.nrn-compact-owner .nrn-owner-name').filter({hasText:'restored synthetic account'}).waitFor();
  // An injected card owns its compact owner row; recovery must update that row too.
  await page.evaluate(()=>{

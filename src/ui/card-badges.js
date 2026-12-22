@@ -54,14 +54,33 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       const box = img && (img.closest('[class*="asp_"]') || img.closest('[data-group="true"]') || img.parentElement)
       return box && rootElem.contains(box) ? box : rootElem
     }
+    // カードの題名のリンク。React の描き直しで root.movieTitle が古くなるので、無ければ探し直す。
+    function titleLink(root) {
+      const known = root.movieTitle?.elem
+      if (known && root.elem.contains(known)) return known.closest('a')
+      return Array.from(root.elem.querySelectorAll('a:is([href^="/watch/"],[href^="/shorts/"])'))
+        .find(a => !a.closest('.pos_relative') && a.textContent.trim()) || null
+    }
+    const hasThumb = el => Boolean(el?.querySelector('[class*="asp_"]'))
     // サムネイルの隣（または下）にある文字の列。見つからなければ null。
     // ランキングの題名の列は「折り返して、はみ出しは隠す」ので、そこへ足した行は見えなくなる。
     // 広告カードはカード全体が1つのリンクで、そこへ足すとサムネイルの下に落ちる。
+    // 検索の縦長カードは題名のリンクがサムネイルのすぐ下にあり、2行で切る指定があるので、
+    // リンクの中ではなくその親を列とする。
     function textColumn(root) {
-      for (let el = root.movieTitle?.elem; el && el !== root.elem; el = el.parentElement) {
-        if (el.previousElementSibling?.querySelector('[class*="asp_"]')) return el
+      const known = root.movieTitle?.elem
+      for (let el = known && root.elem.contains(known) ? known : titleLink(root); el && el !== root.elem; el = el.parentElement) {
+        if (hasThumb(el.previousElementSibling)) return el.tagName === 'A' && !hasThumb(el) ? el.parentElement : el
       }
       return null
+    }
+    // 1行の情報を置く場所。縦長のカードは題名のすぐ下（日付の上）にそろえる。
+    function infoPlace(root) {
+      const link = titleLink(root)
+      if (link && link !== root.elem && !hasThumb(link) && hasThumb(link.previousElementSibling)) return {after:link}
+      const body = root.elem.querySelector('.nrn-card-body') || textColumn(root)
+        || (link && link !== root.elem ? link.parentElement : null)
+      return {append:body && root.elem.contains(body) ? body : root.elem}
     }
     // 自動モードで出す項目: 有効なNG条件が使っている項目
     function relevantFields(config) {
@@ -80,12 +99,6 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       ensureCss(doc)
       let reason = null, selfad = null, info = null, frame = null, pop = null
       const host = () => { const t = thumbHost(root.elem); if (t !== root.elem) t.classList.add('nrn-cb-host'); return t }
-      const infoHost = () => {
-        const titleAnchor = root.movieTitle?.elem?.closest('a')
-        const body = root.elem.querySelector('.nrn-card-body') || textColumn(root)
-          || (titleAnchor && titleAnchor !== root.elem ? titleAnchor.parentElement : null)
-        return body && root.elem.contains(body) ? body : root.elem
-      }
       function renderInfo() {
         const mode = config.cardInfoMode?.value || 'auto'
         const chips = []
@@ -107,7 +120,10 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
         const tags = mode === 'tags' && tagsKnown ? h('div', {class:'nrn-cb-tags'}, ...movie.tags.map(t =>
           h('span', {class:'nrn-cb-chip' + (t.ng ? ' hit' : '')}, t.lock ? UiKit.icon(doc, 'lock', 10) : null, t.name))) : null
         if (!chips.length && !tags) { info?.remove(); info = null; return }
-        if (!info || !root.elem.contains(info)) { info?.remove(); info = h('div', {class:'nrn-cb-info'}); infoHost().append(info) }
+        if (!info || !root.elem.contains(info)) { info?.remove(); info = h('div', {class:'nrn-cb-info'}) }
+        const place = infoPlace(root)
+        if (place.after) { if (info.previousElementSibling !== place.after) place.after.after(info) }
+        else if (info.parentElement !== place.append) place.append.append(info)
         info.replaceChildren(...chips, tags || '')
       }
       function renderReason() {

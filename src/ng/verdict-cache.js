@@ -82,7 +82,6 @@
         lockedTags: upperSet(keep('ngLockedTags', lists.lockedTags, up)),
         titles: upperSet(keep('ngTitles', lists.titles || [], up)),
         lockCount: lists.lockCountEnabled ? String(lists.lockCountThreshold) : null,
-        deletedAccount: lists.deletedAccount !== false,
         ruleIdToKey: rules,
         ruleKeys: new Set(rules.values()),
       }
@@ -97,7 +96,6 @@
         rulesEnabled: config.advancedNgRulesEnabled.value,
         rulesJson: config.advancedNgRulesJson.value,
         meta: config.ruleMetaJson?.value || '{}',
-        deletedAccount: config.ngDeletedAccountMovies?.value,
       })
     }
     const indexFromRaw = function(read) {
@@ -110,7 +108,6 @@
         rulesEnabled: read('advancedNgRulesEnabled', false) === true,
         rulesJson: read('advancedNgRulesJson', '[]'),
         meta: read('ruleMetaJson', '{}'),
-        deletedAccount: read('ngDeletedAccountMovies', true) !== false,
       })
     }
     const valid = function(key, idx) {
@@ -124,7 +121,6 @@
         case 'i': return idx.titles.has(v)
         case 'k': return idx.lockCount !== null && idx.lockCount === v
         case 'r': return idx.ruleKeys.has(key)
-        case 'd': return idx.deletedAccount
         default: return false
       }
     }
@@ -142,7 +138,6 @@
       }
       if (movie.ngByLockedTagCount && idx.lockCount !== null) return 'k:' + idx.lockCount
       if (movie.ngTitle) return 'i:' + String(movie.ngTitle).toUpperCase()
-      if (movie.ngByDeletedAccount) return 'd:1'
       if (movie.ngByAdvancedRule) {
         for (const m of movie.advancedRuleMatches || []) {
           const key = idx.ruleIdToKey.get(m.id)
@@ -435,7 +430,7 @@
       }).catch(() => {})
       for (const key of ['ngMovies','ngUserIds','ngChannelIds','ngUserNames','ngTags','ngLockedTags','ngTitles',
         'ngLockedTagCountEnabled','ngLockedTagCountThreshold','advancedNgRulesEnabled','advancedNgRulesJson',
-        'ngMovieVisible','ngVerdictCacheEnabled','useGetThumbInfo','ruleMetaJson','ngDeletedAccountMovies',
+        'ngMovieVisible','ngVerdictCacheEnabled','useGetThumbInfo','ruleMetaJson',
         'allowUserIds','allowChannelIds','autoAllowSourcesJson','autoAllowDataJson']) {
         config[key]?.on?.('changed', settingsChanged)
       }
@@ -518,7 +513,7 @@
     }
     // BRUSH-071: every remembered ID with its reason, newest first, for the
     // settings list; and removal of chosen IDs from the memory.
-    const REASON_LABEL = {u:'投稿者ID', n:'投稿者名', t:'タグ', l:'ロックタグ', k:'ロックタグ数', r:'複合NG', i:'タイトル', d:'削除アカウント'}
+    const REASON_LABEL = {u:'投稿者ID', n:'投稿者名', t:'タグ', l:'ロックタグ', k:'ロックタグ数', r:'複合NG', i:'タイトル'}
     const reasonLabel = function(key) {
       const kind = REASON_LABEL[key[0]] || '?'
       if (key[0] === 'r') return kind

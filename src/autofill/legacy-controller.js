@@ -745,6 +745,8 @@
         console.log(LOG, '状態変更:', nextPhase, phaseDetail)
         updateStatus()
         if (phaseChanged && ['completed','stopped','error'].includes(nextPhase)) Diagnostics.publish('terminal')
+        // 161.12: このページが落ち着いてから、次のページの分を読みに行く。
+        if (phaseChanged && ['completed','stopped'].includes(nextPhase) && typeof schedulePrefetch === 'function') schedulePrefetch()
       }
 
       var phaseText = function() {
