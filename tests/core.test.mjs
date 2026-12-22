@@ -32,7 +32,7 @@ for (const [index, path] of paths.entries()) {
       autoFillDetailBatchMax:48,spaNavigationFix:true,autoFillPagerMode:'compactSkip',
       sessionDetailCacheEnabled:false,statusAnimationEnabled:true,developerDiagnosticMode:'light',
       pagerPreviewCount:2,sessionDetailCacheTtlMinutes:360,sessionDetailCacheMaxEntries:1500,
-      ...(index?{ngVerdictCacheEnabled:true,zenzaShareEnabled:false,siteHealthNoticeEnabled:true,pausedNgEntriesJson:'[]',
+      ...(index?{ngVerdictCacheEnabled:true,zenzaShareEnabled:true,siteHealthNoticeEnabled:true,pausedNgEntriesJson:'[]',
         cardInfoMode:'auto',ngButtonMode:'hover',selfAdMode:null,screenOverridesJson:'{}',ngDisabledSearchesJson:'[]',recentNgJson:'[]',ngButtonHintShown:false,legacyInfoPaneEnabled:false,ruleMetaJson:'{}',ngHideStyle:'hide',allowUserIds:'[]',allowChannelIds:'[]',allowTags:'[]',searchOverridesJson:'{}',autoBackupsJson:'[]',autoAllowSourcesJson:'{}',autoAllowDataJson:'{}'}:{})};
     const reads=[], writes=[];
     const config=new Config((k,d)=>{reads.push([k,d]);return d;},(k,v)=>writes.push([k,v]));

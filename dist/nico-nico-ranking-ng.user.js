@@ -6,7 +6,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.21
+// @version      161.22
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -210,7 +210,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.21'
+  var NRN_VERSION = '161.22'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -791,8 +791,8 @@
       this.sessionDetailCacheMaxEntries = store('sessionDetailCacheMaxEntries', 1500);
       // BRUSH-060: 一度NGと確定した動画を理由つきで記憶し、次回から詳細取得前に仮非表示にする。
       this.ngVerdictCacheEnabled = store('ngVerdictCacheEnabled', true);
-      // 161.21: ZenzaWatchへNGリストを渡す（ng/zenza-share.js）
-      this.zenzaShareEnabled = store('zenzaShareEnabled', false);
+      // 161.21: ZenzaWatchへNGリストを渡す（ng/zenza-share.js）。161.22から初期値ON
+      this.zenzaShareEnabled = store('zenzaShareEnabled', true);
       // BRUSH-064: ニコニコの仕様変更の可能性を右下に知らせる。
       this.siteHealthNoticeEnabled = store('siteHealthNoticeEnabled', true);
       // BRUSH-074: one-condition NG rules the user paused ([{store, value, text}]).
@@ -3845,7 +3845,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
   // 【役割】ZenzaWatchへNGリストを渡す。www.nicovideo.jp の localStorage（nrnShare.ng.v1）へ全体を書き、
   //         同じタブには window の nrn-share-ng-updated で知らせる（別タブは storage イベント）。受け取りはしない。
   // 【定義する名前】ZenzaShare
-  // 【注意】・初期値OFF。OFFならキーを消す。localStorage はページ側のスクリプトからも読める。
+  // 【注意】・初期値ON。OFFにするとキーを消す。localStorage はページ側のスクリプトからも読める。
   //         ・一覧はこのタブの手元ではなく保存データから作る（別タブの判定を消さないため）。
   //         ・「必ず表示」で表示した動画IDは閲覧データなので、設定の書き出しと控えに含めない。
   var ZenzaShare = (function() {
@@ -3934,7 +3934,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       // OFFの間も、覚え直しの指示は保存に反映する（次にONにしたとき古い一覧を渡さない）
       await saveSeen()
       // 別のタブでOFFにしたときに書き戻さないよう、ON/OFFも保存データから読む
-      if (await io.get(ENABLED_KEY, false) !== true) {
+      if (await io.get(ENABLED_KEY, true) === false) {
         if (storage.getItem(KEY) !== null) { storage.removeItem(KEY); announce() }
         return
       }

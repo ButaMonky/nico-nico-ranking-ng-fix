@@ -3,7 +3,7 @@
   // 【役割】ZenzaWatchへNGリストを渡す。www.nicovideo.jp の localStorage（nrnShare.ng.v1）へ全体を書き、
   //         同じタブには window の nrn-share-ng-updated で知らせる（別タブは storage イベント）。受け取りはしない。
   // 【定義する名前】ZenzaShare
-  // 【注意】・初期値OFF。OFFならキーを消す。localStorage はページ側のスクリプトからも読める。
+  // 【注意】・初期値ON。OFFにするとキーを消す。localStorage はページ側のスクリプトからも読める。
   //         ・一覧はこのタブの手元ではなく保存データから作る（別タブの判定を消さないため）。
   //         ・「必ず表示」で表示した動画IDは閲覧データなので、設定の書き出しと控えに含めない。
   var ZenzaShare = (function() {
@@ -92,7 +92,7 @@
       // OFFの間も、覚え直しの指示は保存に反映する（次にONにしたとき古い一覧を渡さない）
       await saveSeen()
       // 別のタブでOFFにしたときに書き戻さないよう、ON/OFFも保存データから読む
-      if (await io.get(ENABLED_KEY, false) !== true) {
+      if (await io.get(ENABLED_KEY, true) === false) {
         if (storage.getItem(KEY) !== null) { storage.removeItem(KEY); announce() }
         return
       }
