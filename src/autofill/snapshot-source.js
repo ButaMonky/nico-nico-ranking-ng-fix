@@ -235,6 +235,11 @@
       var apiQuickNgReason = function(item) {
         if (!item || !item.__nrnSnapshot) return ''
         if (model.config.ngMovies.set.has(item.id)) return 'NG動画ID'
+        // 161.4: 例外で表示される可能性がある候補は詳しい判定に回す
+        var found = item.owner || {}
+        var allowOwner = item.__nrnSearchItem?.owner
+          || (found.id != null ? {type:'user', id:found.id} : found.channelId != null ? {type:'channel', id:found.channelId} : null)
+        if (typeof AutoAllow !== 'undefined' && AutoAllow.mayShow(model.config, allowOwner, false)) return ''
 
         var titleUpper = String(item.title || '').toUpperCase()
         for (var ngTitle of model.config.ngTitles.set) {

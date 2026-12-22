@@ -210,6 +210,9 @@
       this.searchOverridesJson = store('searchOverridesJson', '{}');
       // 自動バックアップ（直前の状態を5つまで）[{at, data}]
       this.autoBackupsJson = store('autoBackupsJson', '[]');
+      // 161.4: 例外の自動登録（ng/auto-allow.js）。取り込む元と外した相手／取り込んだ一覧
+      this.autoAllowSourcesJson = store('autoAllowSourcesJson', '{}');
+      this.autoAllowDataJson = store('autoAllowDataJson', '{}');
       if (typeof RuleMeta !== 'undefined') RuleMeta.bind(this);
     }
     Config.prototype.sync = function() {
@@ -272,6 +275,8 @@
         this.allowTags.sync(),
         this.searchOverridesJson.sync(),
         this.autoBackupsJson.sync(),
+        this.autoAllowSourcesJson.sync(),
+        this.autoAllowDataJson.sync(),
       ]).then(result => {
         // 自演広告: 新しい3択と、既存の処理が見る selfAdWarningEnabled をそろえる。
         if (!['off','mark','ng'].includes(this.selfAdMode.value)) {

@@ -278,6 +278,8 @@
           for (var t of this.tags) if (allowTags.has(String(t.name).toUpperCase())) return {key:'allowTags:' + String(t.name).toUpperCase(), label:'タグ「' + t.name + '」は必ず表示'}
         }
         if (this.allowRuleMatches.length) return {key:'rule:' + this.allowRuleMatches[0].id, label:(this.allowRuleMatches[0].name || '組み合わせ') + '（必ず表示）'}
+        // 161.4: 自動登録は、手で登録した動画ID・投稿者IDのNGには勝たない
+        if (typeof AutoAllow !== 'undefined' && !this.ngId && !(c && c.ngId)) return AutoAllow.match(config, c)
         return null
       },
       addListenerToConfig(config) {
@@ -287,7 +289,7 @@
           this._updateAdvancedRule()
           this._updateNg()
         })
-        for (const k of ['allowUserIds', 'allowChannelIds', 'allowTags']) if (config[k]) config[k].on('changed', () => this._updateNg())
+        for (const k of ['allowUserIds', 'allowChannelIds', 'allowTags', 'autoAllowSourcesJson', 'autoAllowDataJson']) if (config[k]) config[k].on('changed', () => this._updateNg())
         config.ngMovies.on('changed', this.updateNgId.bind(this))
         config.ngTitles.on('changed', this.updateNgTitle.bind(this))
         config.visitedMovies.on('changed', this.updateVisited.bind(this))

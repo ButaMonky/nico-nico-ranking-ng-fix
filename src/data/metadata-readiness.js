@@ -18,7 +18,8 @@
     const settings = ['ngMovies','ngTitles','ngUserIds','ngChannelIds','ngUserNames','ngTags','ngLockedTags',
       'ngLockedTagCountEnabled','advancedNgRulesEnabled','advancedNgRulesJson',
       'visibleContributorType','unknownContributorMovieVisible','movieInfoTogglable',
-      'descriptionTogglable','selfAdWarningEnabled','useGetThumbInfo']
+      'descriptionTogglable','selfAdWarningEnabled','useGetThumbInfo',
+      'allowUserIds','allowChannelIds','allowTags','autoAllowSourcesJson','autoAllowDataJson']
     const parsedRuleCache = new Map()
     function parsedRules(raw) {
       const key = typeof raw === 'string' ? raw : JSON.stringify(raw)
@@ -64,6 +65,11 @@
       const need = blocked ? new Set() : new Set(['ownerId','ownerType'])
       if (pageOwnerDemand(config)) { need.add('ownerId'); need.add('ownerType') }
       if (!config) return need
+      // 161.4: 例外があるときは、NGになった動画でも例外かどうかを調べる
+      if (blocked && typeof AutoAllow !== 'undefined' && AutoAllow.active(config)) {
+        need.add('ownerId'); need.add('ownerType')
+        if (config.allowTags?.set.size) need.add('tags')
+      }
       if (!blocked) {
         if (config.ngUserNames.set.size) need.add('ownerName')
         if (config.ngTags.set.size) need.add('tags')
@@ -83,7 +89,7 @@
     function ownerDemand(movie, config) {
       if (!config) return {id:true, name:true}
       const rulePlan = progressive(movie,config)
-      if ((movie?.ngId || movie?.ngTitle || rulePlan.matched) && !movie?._detailsRequested) return {id:pageOwnerDemand(config),name:false}
+      if ((movie?.ngId || movie?.ngTitle || rulePlan.matched) && !movie?._detailsRequested) return {id:pageOwnerDemand(config) || (typeof AutoAllow !== 'undefined' && AutoAllow.active(config)),name:false}
       const rules = rulePlan.need
       const name = config.ngUserNames.set.size > 0 || rules.has('ownerName') || Boolean(config.selfAdWarningEnabled.value)
         || Boolean(movie?._detailsRequested) || !config.movieInfoTogglable.value
