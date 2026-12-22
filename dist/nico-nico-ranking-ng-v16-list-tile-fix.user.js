@@ -5,7 +5,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.8
+// @version      161.9
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -209,7 +209,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.8'
+  var NRN_VERSION = '161.9'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -740,6 +740,8 @@
       // 161.8: フォロワーがこの人数を超える投稿者を隠していたら警告する
       this.followerWarnEnabled = store('followerWarnEnabled', true);
       this.followerWarnThreshold = store('followerWarnThreshold', 10);
+      // 「今後は表示しない」にした投稿者。フォロワーが多くても警告しない（NGの設定は変えない）。
+      this.followerWarnIgnoreIds = arrayStore('followerWarnIgnoreIds');
       this.ngLockedTagCountEnabled = store('ngLockedTagCountEnabled', false);
       this.ngLockedTagCountThreshold = store('ngLockedTagCountThreshold', 5);
       // v11: 複合NGルール。ルール間OR / ルール内AND。
@@ -844,6 +846,7 @@
         this.ngDeletedAccountMovies.sync(),
         this.followerWarnEnabled.sync(),
         this.followerWarnThreshold.sync(),
+        this.followerWarnIgnoreIds.sync(),
         this.ngLockedTagCountEnabled.sync(),
         this.ngLockedTagCountThreshold.sync(),
         this.advancedNgRulesEnabled.sync(),
@@ -13029,6 +13032,7 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
   // 【役割】このページでNGになった動画を投稿者ごとにまとめた一覧。フォロワー数を見て、
   //         間違ってNGした投稿者を見つけ、その場で「必ず表示」にできる。
   //         フォロワーが決めた人数を超える投稿者を隠しているときは、ヘッダーで警告する。
+  //         フォロワーは自演もあるので、NGは自動で外さない。「今後は表示しない」かIDでNGした投稿者は警告しない。
   // 【定義する名前】NgOwnerList
   // 【注意】フォロワー数の取得は同時3件まで。取れた結果は端末に1日保存して使い回す。
   //         警告がオンなら、隠した投稿者の分はページを開いたときにも取りに行く。
@@ -13044,7 +13048,7 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
 .nrn-ol-tools { display:flex; align-items:center; gap:10px; padding:0 16px 8px; font-size:12px; color:var(--nrn-ui-sub); }
 .nrn-ol-tools > span { flex:1; }
 .nrn-ol-list { position:relative; overflow:auto; min-height:80px; border-top:1px solid var(--nrn-ui-line); }
-.nrn-ol-row { display:grid; grid-template-columns:40px minmax(0,1fr) 108px 112px; gap:12px; align-items:center; padding:8px 16px; border-bottom:1px solid var(--nrn-ui-line); content-visibility:auto; contain-intrinsic-size:auto 62px; }
+.nrn-ol-row { display:grid; grid-template-columns:40px minmax(0,1fr) 108px 128px; gap:12px; align-items:center; padding:8px 16px; border-bottom:1px solid var(--nrn-ui-line); content-visibility:auto; contain-intrinsic-size:auto 62px; }
 .nrn-ol-icon { width:40px; height:40px; border-radius:50%; object-fit:cover; background:var(--nrn-ui-bg2); }
 .nrn-ol-row.warn { box-shadow:inset 4px 0 0 var(--nrn-ui-selfad); }
 .nrn-ol-row.warn .nrn-ol-followers, .nrn-ol-row.warn .nrn-ol-followers b { color:var(--nrn-ui-selfad); }
@@ -13055,6 +13059,10 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
 .nrn-ol-name { font-weight:700; font-size:13px; color:var(--nrn-ui-text); }
 .nrn-ol-row small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--nrn-ui-sub); }
 .nrn-ol-row small a { color:inherit; }
+.nrn-ol-actions { display:flex; flex-direction:column; align-items:center; gap:4px; }
+.nrn-ol-actions .nrn-ui-btn { width:100%; }
+.nrn-ol-actions .nrn-ui-link { font-size:12px; }
+.nrn-ol-confirmed { margin-left:8px; font-size:12px; color:var(--nrn-ui-sub); border:1px solid var(--nrn-ui-line); border-radius:4px; padding:0 4px; }
 .nrn-ol-followers { text-align:right; font-size:12px; color:var(--nrn-ui-sub); }
 .nrn-ol-followers b { display:block; font-size:16px; color:var(--nrn-ui-text); font-variant-numeric:tabular-nums; }
 .nrn-ol-empty { padding:24px 16px; text-align:center; color:var(--nrn-ui-sub); }
@@ -13063,15 +13071,14 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
     function collect(page, model) {
       const owners = new Map(), seen = new Set(), pending = []
       let unknown = 0
-      const put = (owner, videoId, title, reasons, movie, direct) => {
+      const put = (owner, videoId, title, reasons, movie) => {
         if (seen.has(videoId)) return
         seen.add(videoId)
         const id = owner && owner.id != null && owner.id !== '' ? OwnerId.canonical(owner.id) : null
         if (id === null || (owner.type !== 'user' && owner.type !== 'channel')) { unknown++; if (movie) pending.push(movie); return }
         const key = owner.type + ':' + id
         let row = owners.get(key)
-        if (!row) owners.set(key, row = {key, type:owner.type, id, name:'', videos:[], reasons:new Set(), direct:false})
-        if (direct) row.direct = true
+        if (!row) owners.set(key, row = {key, type:owner.type, id, name:'', videos:[], reasons:new Set()})
         if (!row.name && owner.name && !/^(user|ch):[0-9]+$/.test(owner.name)) row.name = owner.name
         // 画面や検索データにあったアイコン（無ければユーザーはIDから作れる）
         const icon = owner.iconUrl || (movie?.owner?.type === owner.type && String(movie.owner.id) === id ? movie.owner.iconUrl : null)
@@ -13082,14 +13089,14 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       for (const r of page.movieRoots || []) {
         if (!r.elem || !r.elem.isConnected || !r.movieId) continue
         const movie = model.movies.get(r.movieId)
-        if (movie && movie.ng) put(movie.contributor, movie.id, movie.title, NgActions.reasonsOf(movie).map(x => x.label), movie, Boolean(movie.contributor?.ngId))
+        if (movie && movie.ng) put(movie.contributor, movie.id, movie.title, NgActions.reasonsOf(movie).map(x => x.label), movie)
       }
       // 補充が、カードを作る前に除外した候補
       for (const item of page._autoFillNgExcludedItems?.() || []) {
         const owner = parkedOwner(item)
         if (owner && isAllowed(model.config, owner)) continue
         const reason = CandidateFilter.reason(item, model.config)
-        put(owner, item.id, item.title, [PARKED_LABEL[reason] || '読み込む前に除外'], null, isListed(model.config, owner))
+        put(owner, item.id, item.title, [PARKED_LABEL[reason] || '読み込む前に除外'])
       }
       const rows = [...owners.values()].sort((a, b) => b.videos.length - a.videos.length)
       return {rows, unknown, pending}
@@ -13165,8 +13172,9 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       }, signal ? {signal} : undefined)
     }
     const threshold = config => { const n = Number(config.followerWarnThreshold?.value); return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 10 }
-    // 警告の対象。投稿者IDを自分でNG登録した相手は、わざとなので除く。
-    const overLimit = (config, row) => row.type === 'user' && !row.direct && !isAllowed(config, row)
+    const isIgnored = (config, row) => row.type === 'user' && Boolean(config.followerWarnIgnoreIds?.array.some(v => String(v) === row.id))
+    // 警告の対象。自分で投稿者IDをNGした相手と、「今後は表示しない」にした相手は除く。
+    const overLimit = (config, row) => row.type === 'user' && !isListed(config, row) && !isAllowed(config, row) && !isIgnored(config, row)
       && fresh(row.id)?.followers > threshold(config)
 
     // このページで隠している投稿者を調べ、人数を超える人がいれば onChange(人数, まだ調べている人数) で知らせる
@@ -13185,7 +13193,7 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
           movie.requestDetails()
         }
         for (const row of rows) {
-          if (row.type !== 'user' || row.direct || fresh(row.id) || asked.has(row.id) || blocked()) continue
+          if (row.type !== 'user' || isListed(config, row) || fresh(row.id) || asked.has(row.id) || blocked()) continue
           asked.add(row.id)
           waiting++
           followersOf(row.id).catch(() => {}).finally(() => { waiting--; update() })
@@ -13193,7 +13201,7 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
         onChange(rows.filter(row => overLimit(config, row)).length, waiting)
       }
       function update() { if (timer === null && !disposed) timer = setTimeout(() => { ready.then(check) }, 300) }
-      const keys = ['followerWarnEnabled', 'followerWarnThreshold', 'allowUserIds']
+      const keys = ['followerWarnEnabled', 'followerWarnThreshold', 'allowUserIds', 'ngUserIds', 'followerWarnIgnoreIds']
       for (const k of keys) config[k]?.on('changed', update)
       return {update, dispose() {
         disposed = true
@@ -13223,7 +13231,22 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
         const warnAt = h('input', {type:'number', min:'0', step:'1', 'aria-label':'警告するフォロワー数'})
         warnOn.checked = Boolean(config.followerWarnEnabled.value)
         warnAt.value = String(threshold(config))
-        const mark = () => { for (const row of byKey.values()) row.elem.classList.toggle('warn', Boolean(config.followerWarnEnabled.value) && overLimit(config, row)) }
+        const mark = () => { for (const row of byKey.values()) markRow(row) }
+        const markRow = row => {
+          const warn = Boolean(config.followerWarnEnabled.value) && overLimit(config, row)
+          const ignored = isIgnored(config, row), listed = row.type === 'user' && isListed(config, row), who = row.name || 'ID ' + row.id
+          const allowed = isAllowed(config, row)
+          row.elem.classList.toggle('warn', warn)
+          // 2つのボタンは、警告している行と、押した後の行（取り消し用）に出す
+          row.ignore.hidden = !(ignored || warn)
+          row.ignore.textContent = ignored ? '警告を戻す' : '今後は表示しない'
+          row.ignore.setAttribute('aria-label', who + (ignored ? 'の警告を戻す' : 'の警告を今後は表示しない'))
+          row.ng.hidden = allowed || !(listed || warn)
+          row.ng.textContent = listed ? 'IDのNGを取り消す' : 'ユーザーIDをNG'
+          row.ng.setAttribute('aria-label', who + (listed ? 'のIDのNGを取り消す' : 'のユーザーIDをNG'))
+          row.note.textContent = listed ? 'IDでNG済み' : ignored ? '警告しない' : ''
+          row.note.hidden = !(listed || ignored)
+        }
         warnOn.addEventListener('change', () => { config.followerWarnEnabled.value = warnOn.checked; mark() })
         warnAt.addEventListener('change', () => {
           const n = Number(warnAt.value)
@@ -13232,7 +13255,7 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
           mark()
         })
         box.append(heading, sub, h('div', {class:'nrn-ol-warnset'}, warnOn, h('label', {for:'nrn-ol-warn', text:'警告する'}),
-            'フォロワーが', warnAt, '人を超える投稿者を隠しているとき（自分で投稿者をNGした相手は除く）'),
+            'フォロワーが', warnAt, '人を超える投稿者を隠しているとき（IDでNGした相手は除く）'),
           h('div', {class:'nrn-ol-tools'}, progress), list,
           h('div', {class:'nrn-ui-sheet-foot'}, h('span', {text:'「必ず表示」にした投稿者の動画は、NGに当たっても隠しません'}), closeButton))
 
@@ -13271,7 +13294,7 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
           row.followers.replaceChildren(row.type === 'channel' ? 'チャンネル'
             : !value ? '—' : value.followers === null ? '退会など' : h('b', {text:value.followers.toLocaleString('ja-JP')}),
             value && value.followers !== null ? 'フォロワー' : '')
-          mark()
+          markRow(row)
         }
         const showIcon = row => OwnerIcon.apply(row.image, OwnerIcon.candidates({api:row.icon, owner:{type:row.type, id:row.id}}))
         const want = row => {
@@ -13293,14 +13316,29 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
           row.summary = h('small')
           row.image = h('img', {class:'nrn-ol-icon', alt:'', loading:'lazy', decoding:'async'})
           row.followers = h('div', {class:'nrn-ol-followers'})
-          const first = row.videos[0], button = h('button', {type:'button', class:'nrn-ui-btn'})
-          let entry = null
+          const button = h('button', {type:'button', class:'nrn-ui-btn'})
+          row.ignore = h('button', {type:'button', class:'nrn-ui-link'})
+          row.ng = h('button', {type:'button', class:'nrn-ui-link'})
+          row.note = h('span', {class:'nrn-ol-confirmed'})
+          row.titles = h('div', {class:'nrn-ol-titles'})
+          const press = (target, run) => target.addEventListener('click', async () => {
+            target.disabled = true
+            try { await run() } finally { target.disabled = false; markRow(row) }
+          })
+          press(row.ignore, () => isIgnored(config, row)
+            ? config.followerWarnIgnoreIds.removeAsync(config.followerWarnIgnoreIds.array.filter(v => String(v) === row.id))
+            : config.followerWarnIgnoreIds.addAsync(row.id, row.name || undefined))
+          let entry = null, ngEntry = null
+          press(row.ng, async () => {
+            if (isListed(config, row)) await NgActions.undo(config, ngEntry || {store:'ngUserIds', value:OwnerId.safe(row.id) ?? row.id})
+            else ngEntry = (await NgActions.addOwner(config, {type:row.type, id:row.id, name:row.name}, 'id')).entry || null
+          })
           row.show = () => {
             const allowed = isAllowed(config, row), who = row.name || 'ID ' + row.id
             button.textContent = allowed ? '戻す' : '必ず表示'
             button.setAttribute('aria-label', who + (allowed ? 'の必ず表示を戻す' : 'を必ず表示'))
             row.elem.classList.toggle('allowed', allowed)
-            mark()
+            markRow(row)
           }
           button.addEventListener('click', async () => {
             button.disabled = true
@@ -13314,9 +13352,8 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
             } finally { button.disabled = false; row.show() }
           })
           row.elem = h('div', {class:'nrn-ol-row'}, row.image,
-            h('div', null, row.link, row.summary,
-              h('small', {title:first.title}, h('a', {href:'https://www.nicovideo.jp/watch/' + first.id, target:'_blank', rel:'noopener noreferrer', text:first.title}))),
-            row.followers, button)
+            h('div', null, row.link, row.note, row.summary, row.titles),
+            row.followers, h('div', {class:'nrn-ol-actions'}, button, row.ignore, row.ng))
           byKey.set(row.key, row)
           list.append(row.elem)
           showIcon(row)
@@ -13328,6 +13365,9 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
           const reasons = [...row.reasons]
           row.summary.title = reasons.join('、')
           row.summary.textContent = row.videos.length + '本を非表示・' + reasons.slice(0, 2).join('、') + (reasons.length > 2 ? ' ほか' : '')
+          // 似た動画が並んでいれば荒らしと気づけるように、題名は3本まで出す
+          row.titles.replaceChildren(...row.videos.slice(0, 3).map(v => h('small', {title:v.title},
+            h('a', {href:'https://www.nicovideo.jp/watch/' + v.id, target:'_blank', rel:'noopener noreferrer', text:v.title}))))
         }
         // 一度出した行は、「必ず表示」にしてNGでなくなっても残す
         function refresh() {

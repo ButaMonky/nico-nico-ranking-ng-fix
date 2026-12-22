@@ -78,6 +78,25 @@ try {
   assert.equal(await page.locator('.nrn-ol-row.warn').count(), 2);
   await limit.fill('12345'); await limit.press('Tab');
   await page.waitForFunction(() => !document.querySelector('.nrn-hm-warnmark'));
+  // 「今後は表示しない」は警告だけを消す。「ユーザーIDをNG」はIDを登録し、警告もしない。どちらも取り消せる。
+  await limit.fill('10'); await limit.press('Tab');
+  const warned = () => page.waitForFunction(() => document.querySelector('.nrn-hm-warnmark') && document.querySelector('.nrn-ol-row.warn'));
+  const quiet = () => page.waitForFunction(() => !document.querySelector('.nrn-hm-warnmark') && !document.querySelector('.nrn-ol-row.warn'));
+  await warned();
+  const press = name => page.getByRole('button', {name}).click();
+  await press('投稿者Bのユーザー IDをNG'.replace(' ', ''));
+  await quiet();
+  assert.match(await page.evaluate(() => sessionStorage.getItem('gm')), /ngUserIds[^\]]*22/);
+  await press('投稿者BのIDのNGを取り消す');
+  await warned();
+  await press('投稿者Bの警告を今後は表示しない');
+  await quiet();
+  assert.equal(await page.locator('[data-decoration-video-id="sm2"].nrn-hide').count(), 1, 'the NG itself stays');
+  assert.doesNotMatch(await page.evaluate(() => sessionStorage.getItem('gm')), /ngUserIds[^\]]*22/);
+  await press('投稿者Bの警告を戻す');
+  await warned();
+  await press('投稿者Bの警告を今後は表示しない');
+  await quiet();
   // 開き直しても取り直さない
   const count = asked.length;
   await page.keyboard.press('Escape');
@@ -94,6 +113,8 @@ try {
   await page.getByRole('menuitem', {name:/NGされた投稿者を見る/}).click();
   await page.waitForFunction(() => document.querySelector('.nrn-ol-followers')?.textContent.includes('12,345'));
   assert.deepEqual(await page.locator('.nrn-ol-name').allTextContents(), ['投稿者B', '投稿者A', '投稿者C']);
+  assert.equal(await page.locator('.nrn-ol-confirmed:visible').count(), 1);
+  assert.equal(await page.locator('.nrn-hm-warnmark').count(), 0, 'the choice survives a reload');
   assert.equal(asked.length, count);
   assert.deepEqual(errors, []);
   console.log('NG owner list PASS');
