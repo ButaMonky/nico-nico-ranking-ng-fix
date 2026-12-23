@@ -6,7 +6,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.22
+// @version      161.23
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -210,7 +210,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.22'
+  var NRN_VERSION = '161.23'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -1587,6 +1587,10 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         try {
           while (this._pendingIds.length && this._requestCount < this.concurrent) this._requestNextMovie()
         } finally { this._draining = false }
+      },
+      forget(id) {
+        this._requestedIds.delete(id)
+        return this
       },
       setConcurrent(concurrent) {
         this.concurrent = Math.max(1, Math.min(20, Math.trunc(Number(concurrent)) || 5))
@@ -16651,6 +16655,7 @@ var CardActions = (function () {
       var disposed = false, scheduled = false
       var watched = new Set()
       var applyDetails = ThumbInfoListener.forCompleted(movies)
+      var applyError = ThumbInfoListener.forErrorOccurred(movies)
       var thumbInfo = new ThumbInfo(
           gmXmlHttpRequest(),
           movies.config.thumbInfoConcurrency.value, diagnostics)
@@ -16659,9 +16664,14 @@ var CardActions = (function () {
           recentDetails.delete(info.id)
           recentDetails.set(info.id, {info:info, at:Date.now()})
           if (recentDetails.size > 512) recentDetails.delete(recentDetails.keys().next().value)
-          applyDetails(info)
+          // 先読みした分はカードがまだ無い。作るときに recentDetails から反映する。
+          if (movies.get(info.id)) applyDetails(info)
         })
-        .on('errorOccurred', ThumbInfoListener.forErrorOccurred(movies))
+        .on('errorOccurred', function(result) {
+          // 先読みの失敗は忘れて、カードを作ったときに取り直す
+          if (movies.get(result.id)) applyError(result)
+          else thumbInfo.forget(result.id)
+        })
       var updateConcurrency = function(v) {
         thumbInfo.setConcurrent(v)
         console.log('[NicoNicoRankingNG ThumbInfo] 同時取得数を変更:', thumbInfo.concurrent)
@@ -16729,6 +16739,16 @@ var CardActions = (function () {
           })
           .on('errorOccurred', function() {})
         prefetcher.request(wanted)
+      }
+      // 補充の候補が見つかった時点で詳細を取り始める（次の一覧を待たない）
+      request.fetchAhead = function(ids) {
+        // タグやロックのNGがある時だけ。検索結果だけで決まる設定では詳細を取らない
+        var c = movies.config
+        if (disposed || !c.useGetThumbInfo.value
+            || !(c.ngTags.set.size || c.ngLockedTags.set.size || c.ngLockedTagCountEnabled.value)) return
+        thumbInfo.request(ids.filter(function(id) {
+          return !movies.get(id)?.thumbInfoDone && !recentDetails.has(id) && !prefetchedDetails.has(id)
+        }))
       }
       request.dispose = function() {
         disposed = true
@@ -19542,18 +19562,23 @@ var CardActions = (function () {
         if (bulk.api === false) return false
         var key = PagerJourney.searchKey(sourceHref)
         try {
+          var checked = null // 順番の確認で読んだ分は読み直さない
           var known = bulk.queries.get(key)
           if (known === undefined) {
             var candidates = apiQueries()
             if (!candidates.length) { bulk.queries.set(key, false); return false }
+            var apiPage = Math.ceil(first / 3)
+            // 順番の確認に使うHTMLと、APIの1回目は同時に読む
+            var early = fetchApiPage(candidates[0], apiPage, signal)
+            early.catch(function() {})
             var sample = await fetchPageCached(first, {scope:'RUN', signal:signal, requestId:'RUN-bulk-p' + first})
             var ids = function(list) { return list.map(function(item) { return item.id }).join() }
-            var apiPage = Math.ceil(first / 3)
             known = false
             for (var query of candidates) {
-              var data = await fetchApiPage(query, apiPage, signal)
+              var data = await (query === candidates[0] ? early : fetchApiPage(query, apiPage, signal))
               if (ids(apiSitePages(data, apiPage, null)[(first - 1) % 3].items) !== ids(sample.items)) continue
               known = {query:query, playlist:sample.items[0]?.__nrnPlaylist ?? null}
+              checked = data
               break
             }
             bulk.queries.set(key, known)
@@ -19563,7 +19588,7 @@ var CardActions = (function () {
           if (from > 50) return false
           await Promise.all(Array.from({length:to - from + 1}, async function(_, i) {
             var apiPage = from + i
-            var data = await fetchApiPage(known.query, apiPage, signal)
+            var data = checked && apiPage === from ? checked : await fetchApiPage(known.query, apiPage, signal)
             apiSitePages(data, apiPage, known.playlist).forEach(function(result) {
               var cacheKey = key + '#' + result.pageNumber
               if (result.pageNumber >= first && result.items.length && !pageCache.has(cacheKey)) {
@@ -19581,10 +19606,31 @@ var CardActions = (function () {
           return false
         }
       }
+      // 最初のページを判定している間に、次のページを読んでおく（補充で必ず使う分だけ）
+      var warming = null
+      var warmPages = function() {
+        if (useSnapshot || !autoFillActive()) return
+        if (knownLastPage != null && currentPageNumber() >= knownLastPage) return
+        if (targetCount() <= originalMovieIds.size) return
+        var next = currentPageNumber() + 1
+        if (pageCached(next)) return
+        // 失敗したら、補充のときに取り直して扱う
+        var control = refillController = new AbortController() // 自動補充を止めたら一緒に中止する
+        runLifetime.signal.addEventListener('abort', function() { control.abort() }, {once:true})
+        fetchPageCached(next, {scope:'RUN', signal:control.signal, requestId:'RUN-autofill-p' + next}).catch(function() {})
+      }
+      var pageCached = function(pageNumber) {
+        var entry = pageCache.get(PagerJourney.searchKey(sourceHref) + '#' + pageNumber)
+        return Boolean(entry) && Date.now() - entry.at <= 5 * 60 * 1000
+      }
+      var readAhead = function(first, signal) {
+        if (!warming) warming = primePages(first, signal).catch(function() {}).then(function() { warming = null })
+      }
       var primePages = async function(first, signal) {
         if (!bulkActive() || bulk.parallel < 2) return
         var key = PagerJourney.searchKey(sourceHref)
-        if (pageCache.has(key + '#' + first) && Date.now() - pageCache.get(key + '#' + first).at <= 5 * 60 * 1000) return
+        if (warming) await warming
+        if (pageCached(first)) return
         var shortage = targetCount() - visibleTotalCount() - candidatePool.length
         if (shortage <= 0) return
         var seen = totalFetchedItems, passed = seen - totalCheapPrefilteredNg - totalDuplicatesRemoved
@@ -19976,6 +20022,12 @@ var CardActions = (function () {
               break
             }
 
+            // 通信を待つ前に、もう見つかった候補があれば先にカードにする
+            if (candidatePool.length && issuedThisCall && typeof pageCached === 'function' && !pageCached(pageNumber)) {
+              readAhead(pageNumber, signal) // 判定している間に次を読んでおく
+              break
+            }
+
             console.log(LOG, '次ページ取得判断:', {
               requestedPage: pageNumber,
               currentPage: currentPageNumber(),
@@ -20092,6 +20144,10 @@ var CardActions = (function () {
             }
             logCandidateTable('ページ ' + pageNumber + ' 候補', cheap.passed)
             cheap.passed.forEach(function(item) { candidatePool.push(item) })
+            // 次のページを読んでいる間に、使う分の詳細を先に取り始める
+            model.requestThumbInfo?.fetchAhead?.(candidatePool.slice(0, minNeeded).map(function(item) { return item.id }).filter(function(id) {
+              return !(model.config.sessionDetailCacheEnabled?.value && detailCache.has(id))
+            }))
 
             if (!items.length) break
           }
@@ -20131,6 +20187,29 @@ var CardActions = (function () {
         connectedInjectedRoots().forEach(function(r) {
           if (s.has(r.movieId)) r.elem.classList.remove('nrn-autofill-pending')
         })
+      }
+
+      var revealSettled = function(ids) {
+        var next = 0, queued = false, stopped = false, watched = []
+        var reveal = function() {
+          queued = false
+          if (stopped || page._disposed) return
+          var ready = []
+          while (next < ids.length && model.movies.get(ids[next])?.metadataSettled) ready.push(ids[next++])
+          if (!ready.length) return
+          removePending(ready)
+          rebalanceOverflow()
+        }
+        var changed = function() { if (!queued) { queued = true; Promise.resolve().then(reveal) } }
+        ids.forEach(function(id) {
+          var movie = model.movies.get(id)
+          if (movie) { movie.on('metadataChanged', changed); watched.push(movie) }
+        })
+        changed()
+        return function() {
+          stopped = true
+          watched.forEach(function(movie) { movie.off('metadataChanged', changed) })
+        }
       }
 
       var chooseDetailBatchSize = function(shortage) {
@@ -20385,7 +20464,10 @@ var CardActions = (function () {
 
         var thumbStart = performance.now()
         model.requestThumbInfo(true)
+        // 判定が済んだカードから順に出す（並び順の先頭から続いている分だけ）
+        var stopReveal = selfAdRuleRequired() ? null : revealSettled(addedIds)
         var completed = await waitForThumbInfo(addedIds, 30000)
+        stopReveal?.()
         if (page._disposed) return
         var thumbEnd = performance.now()
 
@@ -20621,6 +20703,8 @@ var CardActions = (function () {
 
         fetching = true
         var cycleController = new AbortController()
+        var warm = refillController // 判定中に読み始めた次ページ
+        cycleController.signal.addEventListener('abort', function() { warm?.abort() }, {once:true})
         refillController = cycleController
         var cancelCycle = function() { cycleController.abort() }
         if (runLifetime.signal.aborted) cancelCycle()
@@ -21492,6 +21576,7 @@ var CardActions = (function () {
 
         var thumbStart = performance.now()
         model.requestThumbInfo(true)
+        if (typeof warmPages === 'function') warmPages()
         var completed = await waitForThumbInfo([...originalMovieIds], 30000)
         if (page._disposed) return
         const countedMovies = [...new Set(originalRoots.filter(root => root.elem.matches('[data-decoration-video-id][data-anchor-area="main"]:not([data-anchor-detail="nicoad"])')).map(root => root.movieId))]

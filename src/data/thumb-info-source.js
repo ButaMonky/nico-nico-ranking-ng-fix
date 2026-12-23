@@ -185,6 +185,10 @@
           while (this._pendingIds.length && this._requestCount < this.concurrent) this._requestNextMovie()
         } finally { this._draining = false }
       },
+      forget(id) {
+        this._requestedIds.delete(id)
+        return this
+      },
       setConcurrent(concurrent) {
         this.concurrent = Math.max(1, Math.min(20, Math.trunc(Number(concurrent)) || 5))
         this._requestAsPossible()
