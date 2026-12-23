@@ -48,6 +48,7 @@
         const quick = h('div', {class:'card', style:'padding:12px 16px'}, h('div', {class:'sectionTitle', text:'よく使うスイッチ'}),
           sw('NG動画を表示', '隠した動画も理由の印つきで表示します。巻き込みの確認用', config.ngMovieVisible),
           sw('自動で補充', 'NGで減った分を次のページから補います', config.autoFillEnabled),
+          sw('次のページも先に調べる', '今のページの補充が終わったら、次のページのNGを先に調べて記憶します（検索・タグ）', config.autoFillPrefetch),
           sw('NGになった動画を記憶する', '次からは詳しい情報を待たずにすぐ隠します', config.ngVerdictCacheEnabled))
         const add = h('div', {class:'card', style:'padding:12px 16px;display:grid;gap:8px'}, h('div', {class:'sectionTitle', text:'すぐ追加'}),
           h('div', {class:'row'}, h('button', {type:'button', 'data-goto':'rules', class:'primary', text:'＋ NGルールを追加'}),

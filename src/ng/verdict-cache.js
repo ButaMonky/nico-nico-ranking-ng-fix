@@ -23,8 +23,11 @@
   //
   // 消える条件（日時では消さない）:
   //   - そのNG設定を削除・変更したとき、グループごと削除（設定読み込み後に確定）
+  //     一時停止・OFF・画面の限定の間は消さずに残し、隠すのにだけ使わない
   //   - 通常の判定でNGでなくなった動画（タグ変更など）は、その1件を削除
   //   - 合計が上限を超えたとき、いちばん大きいグループの古い順に削除
+  // 「必ず表示」を変えても消さない。例外に当たり得る候補は CandidateFilter が
+  // 読み込み前に外さず、判定でNGでなければ上の通りその1件だけ消える。
   // 保存形式: {"v":2,"b":{"t:FOO":"sm1 sm2 so3", ...}}（IDだけを空白区切り）。
   var NgVerdictCache = (function() {
     const KEY = 'ngVerdictCache'
@@ -46,13 +49,13 @@
 
     // Enabled advanced rules -> per-rule key. Editing one rule's condition
     // (or disabling it) changes only that rule's key.
-    const ruleKeys = function(enabled, json) {
+    const ruleKeys = function(enabled, json, paused) {
       const map = new Map()
       if (!enabled || typeof AdvancedNgRules === 'undefined') return map
       for (const rule of AdvancedNgRules.parse(json)) {
         // BRUSH-074: a rule that depends on the current page or search is
         // not a property of the video, so it is never remembered.
-        if (rule.enabled && !(AdvancedNgRules.usesContext && AdvancedNgRules.usesContext(rule.expression))) map.set(rule.id, 'r:' + hash(rule.id + '\u0000' + JSON.stringify(rule.expression)))
+        if ((rule.enabled || paused) && !(AdvancedNgRules.usesContext && AdvancedNgRules.usesContext(rule.expression))) map.set(rule.id, 'r:' + hash(rule.id + '\u0000' + JSON.stringify(rule.expression)))
       }
       return map
     }
@@ -379,7 +382,12 @@
       if (read(ENABLED_KEY, true) === false || read('useGetThumbInfo', true) === false) return []
       const idx = indexFromRaw(read)
       const rows = []
-      for (const [key, ids] of parse(read(KEY, ''))) if (valid(key, idx)) ids.forEach((id, i) => rows.push([id, ids.length - i]))
+      // 「必ず表示」にした投稿者の分は、記憶に残っていても渡さない
+      const allowed = new Set()
+      for (const store of ['allowUserIds','allowChannelIds']) {
+        try { for (const v of JSON.parse(read(store, '[]'))) allowed.add('u:' + String(valueOf(v)).replace(/^ch/, '')) } catch (e) {}
+      }
+      for (const [key, ids] of parse(read(KEY, ''))) if (valid(key, idx) && !allowed.has(key)) ids.forEach((id, i) => rows.push([id, ids.length - i]))
       return rows.sort((a, b) => a[1] - b[1]).map(r => r[0])
     }
 
@@ -406,8 +414,23 @@
       if (saveTimer === null) saveTimer = setTimeout(persist, 1500)
     }
 
+    // 161.27: 一時停止・OFF・画面の限定で今は効かない設定も「残っている」。
+    // その間は隠すのに使わないだけで（valid が false）、記憶は消さない。
+    const keptIndex = function(config) {
+      let paused = []
+      try { const v = JSON.parse(config.pausedNgEntriesJson?.value || '[]'); if (Array.isArray(v)) paused = v } catch (e) {}
+      const all = store => [...config[store]?.array || [], ...paused.filter(p => p && p.store === store).map(p => p.value)]
+      const idx = index({
+        userIds: all('ngUserIds'), channelIds: all('ngChannelIds'), userNames: all('ngUserNames'),
+        tags: all('ngTags'), lockedTags: all('ngLockedTags'), titles: all('ngTitles'),
+        lockCountEnabled: true, lockCountThreshold: config.ngLockedTagCountThreshold.value, meta: '{}',
+      })
+      idx.ruleKeys = new Set(ruleKeys(true, config.advancedNgRulesJson.value, true).values())
+      return idx
+    }
     // Delete every group whose NG setting no longer exists or changed.
-    const dropInvalidGroups = function(idx) {
+    const dropRemovedGroups = function(config) {
+      const idx = keptIndex(config)
       let dropped = 0
       for (const key of [...buckets.keys()]) {
         if (valid(key, idx)) continue
@@ -426,7 +449,7 @@
       const settingsChanged = function() {
         configIndex = null
         const idx = indexFor(config)
-        dropInvalidGroups(idx)
+        dropRemovedGroups(config)
         if (!early) return
         if (!enabled() || config.ngMovieVisible.value) { stopEarly(); return }
         const next = currentValid(idx)
@@ -444,13 +467,10 @@
       }).catch(() => {})
       for (const key of ['ngMovies','ngUserIds','ngChannelIds','ngUserNames','ngTags','ngLockedTags','ngTitles',
         'ngLockedTagCountEnabled','ngLockedTagCountThreshold','advancedNgRulesEnabled','advancedNgRulesJson',
-        'ngMovieVisible','ngVerdictCacheEnabled','useGetThumbInfo','ruleMetaJson',
-        'allowUserIds','allowChannelIds','autoAllowSourcesJson','autoAllowDataJson']) {
+        'ngMovieVisible','ngVerdictCacheEnabled','useGetThumbInfo','ruleMetaJson','pausedNgEntriesJson',
+        'allowUserIds','allowChannelIds','allowTags','autoAllowSourcesJson','autoAllowDataJson']) {
         config[key]?.on?.('changed', settingsChanged)
       }
-      // 161.1: 例外（必ず表示）が変わったら、記憶したNGは信用できないので消す
-      // （補充の「読み込む前に除外」で、例外にした投稿者の動画まで飛ばさないため）。
-      for (const key of ['allowUserIds','allowChannelIds','allowTags']) config[key]?.on?.('changed', () => { clear().catch(() => {}) })
       ready.then(settingsChanged)
       return {enabled, ready}
     }
@@ -476,7 +496,8 @@
               schedulePersist()
             }
             if (wasHidden) stats.confirmed++
-          } else if (!movie.ng && removeId(movie.id)) {
+          // 一時停止中の設定で覚えた分は、表示されても忘れない
+          } else if (!movie.ng && valid(byId.get(movie.id), indexFor(config)) && removeId(movie.id)) {
             removedIds.add(movie.id)
             if (early) early.hidden.delete(movie.id)
             stats.cleared++
@@ -503,6 +524,20 @@
       stats.prefiltered++
       return 'verdictCache'
     }
+
+    // 161.27: 補充で読み込む前に外した動画も記憶する（カードにならないので track を通らない）
+    const remember = function(id, key, config) {
+      if (!config?.ngVerdictCacheEnabled?.value || !config.useGetThumbInfo?.value || !VIDEO_ID.test(id)) return false
+      const idx = indexFor(config)
+      if (!valid(key, idx) || valid(byId.get(id), idx)) return false
+      addId(id, key)
+      removedIds.delete(id)
+      if (early) early.hidden.add(id)
+      stats.learned++
+      schedulePersist()
+      return true
+    }
+    const has = id => byId.has(id)
 
     const clear = async function() {
       for (const key of buckets.keys()) droppedGroups.add(key)
@@ -557,7 +592,7 @@
 
     return {
       KEY, ENABLED_KEY, PREHIDE_ATTR, CSS, MAX_ENTRIES,
-      onSaved, sharedIds, scopedKeys, installEarly, attach, track, candidateReason, clear, stopEarly, groupSummary, countFor, countForRule, entries, forget, reasonLabel,
+      onSaved, sharedIds, remember, has, scopedKeys, installEarly, attach, track, candidateReason, clear, stopEarly, groupSummary, countFor, countForRule, entries, forget, reasonLabel,
       reasonOf, valid, indexFromConfig, indexFromRaw, parse, serialize, enforceCap, hash,
       get size() { return byId.size },
       get stats() { return Object.assign({size: byId.size, groups: buckets.size, earlyActive: Boolean(early)}, stats) },

@@ -1,4 +1,5 @@
-// 161.12: the next page's results and details are loaded ahead, within one SPA document.
+// 161.12/161.30: after this page, the next page is checked until it has enough videos that are not NG.
+// NG videos found there are remembered, and are not counted on this page.
 import fs from 'node:fs';
 import path from 'node:path';
 import {createRequire} from 'node:module';
@@ -38,22 +39,27 @@ try{
  },{fixture,items:pageItems(n),n});
  await context.addInitScript(({settings,details,pages})=>{
   window.GM_getValue=(k,d)=>Object.hasOwn(settings,k)?(Array.isArray(settings[k])?JSON.stringify(settings[k]):settings[k]):d;
-  window.GM_setValue=()=>{};
+  window.GM_setValue=(k,v)=>{settings[k]=v;window.saved=settings;};
   window.wire={pages:[],details:[]};
   window.GM_xmlhttpRequest=o=>{const id=String(o.url).split('/').pop();if(String(o.url).includes('/getthumbinfo/'))wire.details.push(id);const timer=setTimeout(()=>details[id]?o.onload?.({status:200,responseText:details[id]}):o.onerror?.({}),1);return {abort(){clearTimeout(timer);}};};
-  window.fetch=async value=>{const u=new URL(value,location.href);wire.pages.push(Number(u.searchParams.get('page')||1));return new Response(pages[Number(u.searchParams.get('page')||1)],{status:200});};
- },{settings:{...data.settings,autoFillTargetCount:12,autoFillAdMode:'none'},details:Object.fromEntries(data.items.map(x=>[x.id,data.xml(x.id)])),pages:pageHtml});
+  window.fetch=async value=>{const u=new URL(value,location.href);if(u.origin!==location.origin)return new Response('',{status:404});wire.pages.push(Number(u.searchParams.get('page')||1));return new Response(pages[Number(u.searchParams.get('page')||1)],{status:200});};
+ },{settings:{...data.settings,autoFillTargetCount:12,autoFillAdMode:'none',ngTags:['ngtag']},
+  // sm14 and sm15 on page 2 carry an NG tag.
+  details:Object.fromEntries(data.items.map(x=>[x.id,['sm14','sm15'].includes(x.id)?data.xml(x.id).replace('<tags>','<tags><tag>ngtag</tag>'):data.xml(x.id)])),pages:pageHtml});
  const ids=(from,to)=>data.items.slice(from-1,to).map(x=>x.id);
  html=pageHtml[1];
  await page.goto('http://nrn.test/tag/fixture?page=1');await page.addScriptTag({content:source});
  await page.waitForFunction(()=>window.countProbe?.().initialized&&!countProbe().fetching&&countProbe().total>=12,{},{timeout:20000});
- // Page 1 shows 1-12; page 2 will need 13-24, so pages 2 and 3 and their details come ahead.
- await page.waitForFunction(()=>['sm13','sm24'].every(id=>wire.details.includes(id)),{},{timeout:10000});
+ // Page 1 shows 1-12; page 2 needs 12 videos that are not NG: 13 and 16-26, so pages 2-4 are checked.
+ await page.waitForFunction(()=>['sm13','sm26'].every(id=>wire.details.includes(id)),{},{timeout:10000});
  await page.waitForTimeout(500);
  const wire=await page.evaluate(()=>({pages:[...wire.pages],details:[...wire.details]}));
- assert.deepEqual(wire.pages,[2,3],'only what the next page needs is fetched');
+ assert.deepEqual(wire.pages,[2,3,4],'only what the next page needs is fetched');
+ assert.ok(!wire.details.includes('sm27'),'stops at the target');
  assert.equal(new Set(wire.details).size,wire.details.length,'no detail is requested twice');
  assert.equal(await page.evaluate(()=>document.querySelectorAll('[data-decoration-video-id]').length>0&&[...document.querySelectorAll('[data-decoration-video-id]')].filter(e=>e.getClientRects().length).length),12,'prefetch adds no card here');
+ assert.equal(await page.evaluate(()=>testPage._autoFillNgExcluded?.()||0),0,'not counted as NG on this page');
+ await page.waitForFunction(()=>/sm14/.test(window.saved?.ngVerdictCache||'')&&/sm15/.test(window.saved.ngVerdictCache),{},{timeout:10000});
  // Move to page 2 the way the site does: same document, new cards.
  await page.evaluate(next=>{
   wire.pages.length=0;wire.details.length=0;
@@ -62,12 +68,12 @@ try{
   document.getElementById('cards').replaceWith(document.importNode(doc.getElementById('cards'),true));
  },pageHtml[2]);
  const visible=()=>[...document.querySelectorAll('[data-decoration-video-id]')].filter(e=>e.getClientRects().length).map(e=>e.dataset.decorationVideoId);
- await page.waitForFunction(last=>[...document.querySelectorAll('[data-decoration-video-id]')].some(e=>e.getClientRects().length&&e.dataset.decorationVideoId===last),data.items[23].id,{timeout:10000});
+ await page.waitForFunction(last=>[...document.querySelectorAll('[data-decoration-video-id]')].some(e=>e.getClientRects().length&&e.dataset.decorationVideoId===last),data.items[25].id,{timeout:10000});
  await page.waitForTimeout(1500);
- assert.deepEqual(await page.evaluate(visible),ids(13,24),'page 2 continues after page 1');
+ assert.deepEqual(await page.evaluate(visible),['sm13',...ids(16,26)],'page 2 continues after page 1');
  const after=await page.evaluate(()=>({pages:[...wire.pages],details:[...wire.details]}));
  assert.ok(!after.pages.includes(2)&&!after.pages.includes(3),'page 2 uses the results already loaded: '+after.pages);
- assert.deepEqual(after.details.filter(id=>ids(13,24).includes(id)),[],'page 2 details were already loaded');
+ assert.deepEqual(after.details.filter(id=>ids(13,26).includes(id)),[],'page 2 details were already loaded, and remembered NG videos need none');
  assert.deepEqual(errors,[]);
  console.log('Prefetch PASS: next page results and details are loaded ahead once; synthetic only.');
 }finally{await browser.close();}

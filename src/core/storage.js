@@ -152,6 +152,20 @@
           return changed
         })
       },
+      // 中身を入れ替える。空にしてから足すと、その間に「全部消された」と通知されて
+      // NG記憶まで消えるので、1回で置き換えて1回だけ知らせる。
+      replaceAll(values) {
+        var seen = new Set(), next = []
+        for (var entry of values) {
+          var normalized = this._normalizeStoredEntry(entry), key = this._normalizeValue(valueIfObj(entry))
+          if (!seen.has(key)) { seen.add(key); next.push(normalized) }
+        }
+        if (JSON.stringify(next) === JSON.stringify(this.arrayWithText)) return false
+        this._arrayWithText = next
+        this._contentsChanged()
+        this._persistAndEmit()
+        return true
+      },
       clear() {
         if (!this.arrayWithText.length) return
         this._arrayWithText = []

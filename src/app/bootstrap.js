@@ -18,6 +18,7 @@
           ? SearchItemAdapter.refetch(initialSourceUrl, window) : null
         const config = new Config(gmGetValue(), gmSetValue())
         await config.sync()
+        config.watchOtherTabs(window, document)
         if (typeof nrnSetConsoleConfig === 'function') nrnSetConsoleConfig(config)
         DetailUiTheme.apply(config, document, 'initial')
         DetailUiTheme.watch(config, document)
@@ -97,6 +98,11 @@
                 verdictTrackers.push(ZenzaShare.track(movie, config))
               }
               return result
+            }
+            model.trackUnseen = function(movie) {
+              const disposers = [ZenzaShare.track(movie, config)]
+              if (verdictCache.enabled()) disposers.push(NgVerdictCache.track(movie, config, document))
+              return () => disposers.forEach(dispose => dispose?.())
             }
             page._diagnostics = model.diagnostics
             page._ownerNames = model.ownerNames

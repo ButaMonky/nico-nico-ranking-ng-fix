@@ -1277,7 +1277,7 @@
         back.style.backgroundColor = 'black'
         back.style.opacity = '0.58'
         back.style.zIndex = '10000'
-        back.style.backdropFilter = 'blur(3px)'
+        // 背景はぼかさない。全画面のぼかしは、入力の1文字ごとに画面全体の描き直しを重くする。
         back.style.position = 'fixed'
         back.style.top = '0'
         back.style.left = '0'

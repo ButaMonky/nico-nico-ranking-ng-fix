@@ -223,3 +223,28 @@ test('a rule that depends on the current page or search is never remembered', ()
   assert.equal(C.reasonOf(movie('sm1', {ng:true, ngByAdvancedRule:true, advancedRuleMatches:[{id:'scoped'}]}), idx), null);
   assert.match(C.reasonOf(movie('sm1', {ng:true, ngByAdvancedRule:true, advancedRuleMatches:[{id:'plain'}]}), idx), /^r:/);
 });
+
+test('161.27: changing the always-show lists keeps the memory', async () => {
+  const C = load(), gm = memoryGM({ngVerdictCache:v2({'t:FOO':'sm1 sm2', 'u:5':'sm3'})});
+  const cfg = Object.assign(config({tags:['foo'], userIds:[5]}), {allowUserIds:list(), allowChannelIds:list(), allowTags:list()});
+  await C.attach(cfg, gm.get, gm.set, fakeDoc()).ready;
+  cfg.allowUserIds.set([5]); cfg.allowChannelIds.set([9]); cfg.allowTags.set(['BAR']);
+  await settle();
+  assert.equal(C.size, 3);
+  assert.deepEqual(stored(gm), {'t:FOO':'sm1 sm2', 'u:5':'sm3'});
+  // ZenzaWatch is not given the videos of an always-shown uploader.
+  const read = (k, d) => k === 'ngTags' ? '["FOO"]' : k === 'ngUserIds' ? '[5]' : k === 'allowUserIds' ? '[5]' : gm.get(k, d);
+  assert.deepEqual([...C.sharedIds(read)].sort(), ['sm1','sm2']);
+});
+
+test('161.27: a video dropped before loading is remembered under a current setting only', async () => {
+  const C = load(), gm = memoryGM(), cfg = config({tags:['foo'], userIds:[5]});
+  await C.attach(cfg, gm.get, gm.set, fakeDoc()).ready;
+  assert.equal(C.remember('sm1', 't:FOO', cfg), true);
+  assert.equal(C.remember('sm1', 'u:5', cfg), false, 'the first valid reason stays');
+  assert.equal(C.remember('sm2', 't:GONE', cfg), false);
+  await settle();
+  assert.deepEqual(stored(gm), {'t:FOO':'sm1'});
+  assert.equal(C.candidateReason('sm1', cfg), 'verdictCache');
+  assert.equal(C.remember('sm3', 't:FOO', config({tags:['foo'], enabled:false})), false);
+});

@@ -149,6 +149,7 @@
       // The rule editor owns this checkbox; edits remain drafts until Apply.
       initCheckbox(config, doc, 'autoFillEnabled')
       initCheckbox(config, doc, 'autoFillPrefetch')
+      initNumberInput(config, doc, 'autoFillPrefetchMaxPages', 0)
       initCheckbox(config, doc, 'autoFillBulkSkip')
       initNumberInput(config, doc, 'autoFillTargetCount', 1)
       initNumberInput(config, doc, 'autoFillMaxExtraPages', 0)
@@ -591,7 +592,6 @@
     display:flex; align-items:center; justify-content:space-between; gap:16px;
     padding:16px 20px;
     background:color-mix(in srgb, var(--panel) 92%, transparent);
-    backdrop-filter: blur(12px);
     border-bottom:1px solid var(--line);
   }
   .title { font-size:18px; font-weight:700; }
@@ -937,6 +937,7 @@
         <div class=sectionBody>
           <div class=row><label><input type=checkbox id=autoFillEnabled>自動で補充する（NGで減った分を次のページから補う）</label></div>
           <div class=row><label><input type=checkbox id=autoFillPrefetch>次のページの分も先に読み込んでおく</label></div>
+          <div class=row><label>次ページの先読みの打ち切り <input type=number id=autoFillPrefetchMaxPages min=0> ページ</label><small>0=打ち切らない</small></div>
           <div class=row><label><input type=checkbox id=autoFillBulkSkip>NGが多い検索を速くする（まとめて先に読み、まとめて除外）</label></div>
           <div class=grid2>
             <div class=row><label>通常の動画がこの数になるまで補充 <input type=number id=autoFillTargetCount min=1> 件</label></div>
@@ -1134,7 +1135,7 @@
   var help = {
     autoFillEnabled: 'NGで減った分を、次のページから自動で補います。OFFでは現在のページだけをNG判定します。',
     autoFillBulkSkip: '補充で足りない分を見積もり、本家と同じ検索APIで1回96件ずつ（使えない検索では検索ページを最大4つ同時に）読み、NGタグとNG投稿者の動画は100件ずつの問い合わせで先に除外します。タグは検索用の索引（1日1回ほど更新）を使うため、タグを直した直後の動画は隠れることがあります。「NG動画を表示」で確かめられます。',
-    autoFillPrefetch: '今のページの補充が終わったら、次の1ページ分の検索結果と動画詳細を先に読み込みます。次のページがすぐ揃います。通信はその分増えます。自動で補充がONで、ページ移動の高速化が使える画面だけで働きます。',
+    autoFillPrefetch: '今のページの補充が終わったら、次のページで目標の件数がNGでない動画で埋まるまで先に調べます。見つけたNGは記憶し、今のページのNG件数には入れません。通信はその分増えます。NGが非常に多い検索で通信を抑えたいときは、打ち切りのページ数を決めてください。自動で補充がONの検索・タグの画面だけで働きます。',
     autoFillTargetCount: '自動継ぎ足しで補充する目標です。NGではない動画がこの数になるまで次のページから追加します。表示する数を決める設定ではありません：ページ本来の動画は数に関係なく全部表示し、「NG動画を表示」のときもNG動画は数えません。ランキングでは使いません。',
     autoFillMaxExtraPages: '1回の検索で追加取得してよい上限です。少なくすると通信量を抑えられます。0は制限なしなので、NGが多い検索では取得が長く続くことがあります。',
     autoFillInfoMode: '従来方式はニコニコのページ順を使います。API方式はまとめて候補を取得しますが、検索条件や並び順を再現できない場合は従来方式に戻ります。「同じ投稿者の動画数」を使う場合も従来方式です。変更は次の検索移動または再読み込みから反映します。',
@@ -1150,7 +1151,7 @@
     sessionDetailCacheMaxEntries: 'キャッシュ件数の上限です。古いものから削除します。',
     siteHealthNoticeEnabled: '画面を開いて約6秒後に、カードの読み取り・ページ内データ・動画情報の取得が想定どおりか点検し、合わない箇所があれば右下に表示します。「診断をコピー」の内容（URL・動画ID・名前は含みません）を開発者に渡すと原因を特定しやすくなります。',
     zenzaShareEnabled: '隠す動画のIDと、IDでNGにした投稿者・チャンネルを、このブラウザの www.nicovideo.jp の保存領域へ書き出します。「NGになった動画を記憶する」がOFFのときは、手で登録したNG動画IDと投稿者、補充で読み込む前に外した動画だけを渡します。',
-    ngVerdictCacheEnabled: 'タグ・投稿者・ロックタグ数・複合NGでNGと確定した動画IDを、NGの理由になった設定ごとに記憶し、次回は詳細取得を待たずに表示前から隠します。AutoFillも記憶済みの候補を通信せずに除外します。その設定を削除・変更すると、その設定の記憶だけをまとめて消します（複合NGはルール1件ごと）。通常の判定でNGでなくなった動画は記憶から消えて表示に戻ります。日時では消しません。手動の「NG動画ID」一覧には追加しません。上限20万件（約2MB）。',
+    ngVerdictCacheEnabled: 'タグ・投稿者・ロックタグ数・複合NGでNGと確定した動画IDを、NGの理由になった設定ごとに記憶し、次回は詳細取得を待たずに表示前から隠します。AutoFillも記憶済みの候補を通信せずに除外します。その設定を削除・変更すると、その設定の記憶だけをまとめて消します（複合NGはルール1件ごと）。通常の判定でNGでなくなった動画は記憶から消えて表示に戻ります。一時停止やOFFの間は消さずに残します。日時では消しません。手動の「NG動画ID」一覧には追加しません。上限20万件（約2MB）。',
     autoFillAdMode: '追加動画の広告リボン・提供者表示の取得範囲です。広告者照合の警告・複合NGとは独立しています。無駄を抑えるには「表示動画のみ」を選んでください。',
     selfAdWarningEnabled: '広告者一覧を確認し、投稿者本人によるニコニ広告の可能性を警告します。追加通信が発生します。',
     hoverPreviewEnabled: '既定OFF。自動追加カードにマウスを約0.2秒乗せてから、1件だけ読み込みます。最大30秒、最初は無音。離脱・画面外・タブ非表示で停止します。実サイトでの再生は確認中です。コメントNGを安全に反映できない場合は映像のみ表示します。公式カードのプレビューは変更しません。',

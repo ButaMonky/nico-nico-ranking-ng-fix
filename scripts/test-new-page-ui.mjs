@@ -54,6 +54,14 @@ await page.addScriptTag({content:source});
 await page.waitForTimeout(4000);
 
 const M=f=>page.evaluate(f);
+// 161.29: 落ち着いた画面では、カードの1行情報を描き直し続けない（入力が重くなる原因だった）。
+// この合成画面はサイトのCSSが無いので、投稿者の行と同じ箱に置けないカードになる。
+const redraws=await page.evaluate(async()=>{const cfg=window.__m.config,mode=cfg.cardInfoMode.value;cfg.cardInfoMode.value='tags';await new Promise(r=>setTimeout(r,500));let n=0;const mo=new MutationObserver(l=>{for(const m of l)if(m.target.closest?.('.nrn-cb-info'))n++});
+ mo.observe(document.body,{subtree:true,childList:true});await new Promise(r=>setTimeout(r,500));mo.disconnect();const info=document.querySelectorAll('.nrn-cb-info').length;cfg.cardInfoMode.value=mode;return {n,info}});
+await page.waitForTimeout(300);
+assert.ok(redraws.info>0,'cards have the info line');
+assert.equal(redraws.n,0,'the info line is not redrawn while nothing changes');
+
 // 設定バーは出ない。ヘッダーのボタンに件数。
 assert.equal(await page.locator('#nrn-config-bar').count(),0,'settings bar is not shown');
 const label=(await page.locator('#nrn-header-ng-menu').textContent()).replace(/\s+/g,'');
@@ -138,6 +146,22 @@ for(const height of [320,520]){
 }
 await page.setViewportSize(size);
 // 広い画面では内訳と設定が横に並び、狭い画面では縦に並んで画面内に収まる
+// NGが増えている間も、メニューの要素は作り直されず、押している途中で数が変わってもクリックできる
+{
+  const owners=page.getByRole('menuitem',{name:/NGされた投稿者を見る/});
+  const node=await owners.elementHandle(),before=await owners.boundingBox(),head=await page.locator('.nrn-hm-head b').textContent();
+  const id=await page.locator('[data-decoration-video-id]:not(.nrn-hide)').last().getAttribute('data-decoration-video-id');
+  await page.mouse.move(before.x+before.width/2,before.y+before.height/2);await page.mouse.down();
+  await page.evaluate(t=>window.__m.config.ngMovies.addAsync(t),id);
+  await page.waitForFunction(t=>document.querySelector('.nrn-hm-head b').textContent!==t,head);
+  assert.equal(await node.evaluate(el=>el.isConnected),true,'the button is not replaced');
+  assert.deepEqual(await owners.boundingBox(),before,'the button does not move');
+  await page.mouse.up();
+  await page.locator('.nrn-ui-sheet').waitFor();
+  await page.keyboard.press('Escape');
+  await page.evaluate(t=>window.__m.config.ngMovies.removeAsync([t]),id);
+  await page.locator('#nrn-header-ng-menu').click();
+}
 const cols=()=>page.evaluate(()=>{const r=s=>document.querySelector(s).getBoundingClientRect();return {page:r('.nrn-hm-page'),set:r('.nrn-hm-settings'),pop:r('.nrn-hm-pop'),width:document.documentElement.clientWidth}});
 await page.setViewportSize({width:1200,height:670});
 let c=await cols();assert.ok(c.set.left>=c.page.right-1,'two columns');assert.ok(c.pop.right<=c.width,'inside window');
@@ -159,6 +183,8 @@ assert.ok(!status.includes('\n'),'status is one line: '+status);
 await page.locator('#nrn-header-ng-menu').click();
 await page.locator('.nrn-ui-menuitem',{hasText:'設定を開く'}).click();
 const f=page.frameLocator('iframe').last();
+await f.locator('.header').waitFor();
+assert.deepEqual(await page.evaluate(()=>{const i=[...document.querySelectorAll('iframe')].pop();return [i.previousElementSibling.style.backdropFilter,getComputedStyle(i.contentDocument.querySelector('.header')).backdropFilter]}),['','none'],'the settings window does not blur the page (slow on a real page)');
 await f.locator('.homeStat').first().waitFor();
 assert.equal(await f.locator('.homeStat').count(),4);
 await f.locator('.tabButton[data-tab=screens]').click();

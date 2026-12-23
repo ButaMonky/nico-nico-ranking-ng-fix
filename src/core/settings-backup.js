@@ -46,8 +46,9 @@
         const v = data.values[s.key]
         if (isArrayStore(s)) {
           if (!Array.isArray(v)) continue
-          if (mode === 'replace') s.clear()
-          s.addAll(v.filter(x => x != null && x !== ''))
+          const entries = v.filter(x => x != null && x !== '')
+          if (mode === 'replace') s.replaceAll(entries)
+          else s.addAll(entries)
           changed++
         } else if (s.key === 'advancedNgRulesJson' && mode !== 'replace') {
           const mine = AdvancedNgRules.parse(s.value), ids = new Set(mine.map(r => r.id))
@@ -115,6 +116,8 @@
       let opened = null
       try { const s = snapshot(config); if (entriesOf(s).size) opened = s } catch (e) {}
       const later = () => {
+        // 別のタブの変更を取り込んだだけのときは控えない（控えは変更したタブが取る）
+        if (config._nrnRefreshing) { opened = null; return }
         if (timer) clearTimeout(timer)
         timer = setTimeout(() => { timer = null; try { if (opened) { saveAuto(config, 'auto', opened); opened = null } saveAuto(config, 'auto') } catch (e) {} }, delayMs ?? 5000)
       }
