@@ -5,7 +5,7 @@ import {readAutoFillSource} from '../scripts/lib/autofill-source.mjs';
 const source=await readAutoFillSource(),a=source.indexOf('      var maybeFetchMore ='),b=source.indexOf('      // -------------------- Developer diagnostics',a);
 function harness(action){
  const events={fetch:0,evaluate:0,scheduled:0,phase:''};let visible=1;
- const c={page:{_disposed:false,_currentPageNumber:1},runLifetime:new AbortController(),AbortController,
+ const c={page:{_disposed:false,_currentPageNumber:1},runLifetime:new AbortController(),AbortController,haltIfPageError:()=>false,
   initialized:true,fetching:false,gaveUp:false,completionReported:false,refillController:null,
   model:{config:{autoFillEnabled:{value:true},autoFillMaxExtraPages:{value:0}}},
   candidatePool:[],candidatePoolSeen:new Set(),lastFetchedHadNext:true,fetchedExtraPages:0,noProgressStreak:0,useSnapshot:false,LOG:'fixture',
