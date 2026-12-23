@@ -66,6 +66,8 @@
 
         fetching = true
         var cycleController = new AbortController()
+        var warm = refillController // 判定中に読み始めた次ページ
+        cycleController.signal.addEventListener('abort', function() { warm?.abort() }, {once:true})
         refillController = cycleController
         var cancelCycle = function() { cycleController.abort() }
         if (runLifetime.signal.aborted) cancelCycle()

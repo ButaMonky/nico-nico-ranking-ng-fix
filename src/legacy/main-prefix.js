@@ -83,6 +83,7 @@
       var disposed = false, scheduled = false
       var watched = new Set()
       var applyDetails = ThumbInfoListener.forCompleted(movies)
+      var applyError = ThumbInfoListener.forErrorOccurred(movies)
       var thumbInfo = new ThumbInfo(
           gmXmlHttpRequest(),
           movies.config.thumbInfoConcurrency.value, diagnostics)
@@ -91,9 +92,14 @@
           recentDetails.delete(info.id)
           recentDetails.set(info.id, {info:info, at:Date.now()})
           if (recentDetails.size > 512) recentDetails.delete(recentDetails.keys().next().value)
-          applyDetails(info)
+          // 先読みした分はカードがまだ無い。作るときに recentDetails から反映する。
+          if (movies.get(info.id)) applyDetails(info)
         })
-        .on('errorOccurred', ThumbInfoListener.forErrorOccurred(movies))
+        .on('errorOccurred', function(result) {
+          // 先読みの失敗は忘れて、カードを作ったときに取り直す
+          if (movies.get(result.id)) applyError(result)
+          else thumbInfo.forget(result.id)
+        })
       var updateConcurrency = function(v) {
         thumbInfo.setConcurrent(v)
         console.log('[NicoNicoRankingNG ThumbInfo] 同時取得数を変更:', thumbInfo.concurrent)
@@ -161,6 +167,16 @@
           })
           .on('errorOccurred', function() {})
         prefetcher.request(wanted)
+      }
+      // 補充の候補が見つかった時点で詳細を取り始める（次の一覧を待たない）
+      request.fetchAhead = function(ids) {
+        // タグやロックのNGがある時だけ。検索結果だけで決まる設定では詳細を取らない
+        var c = movies.config
+        if (disposed || !c.useGetThumbInfo.value
+            || !(c.ngTags.set.size || c.ngLockedTags.set.size || c.ngLockedTagCountEnabled.value)) return
+        thumbInfo.request(ids.filter(function(id) {
+          return !movies.get(id)?.thumbInfoDone && !recentDetails.has(id) && !prefetchedDetails.has(id)
+        }))
       }
       request.dispose = function() {
         disposed = true

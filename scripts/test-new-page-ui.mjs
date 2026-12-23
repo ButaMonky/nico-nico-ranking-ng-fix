@@ -132,6 +132,8 @@ assert.equal(await page.getByText('最近追加したNG').count(),0,'no recent l
 const size=page.viewportSize();
 for(const height of [320,520]){
   await page.setViewportSize({width:size.width,height});
+  // resize の通知は画面の大きさの変更より後に届くので、置き直されるのを待つ
+  await page.waitForFunction(()=>document.querySelector('.nrn-ui-pop').getBoundingClientRect().bottom<=document.documentElement.clientHeight,{},{timeout:3000}).catch(()=>{});
   const box=await page.locator('.nrn-ui-pop').evaluate(el=>{const r=el.getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:document.documentElement.clientHeight}});
   assert.ok(box.top>=0&&box.bottom<=box.height,'menu fits '+height+': '+JSON.stringify(box));
   await page.locator('.nrn-ui-menuitem',{hasText:'設定を開く'}).click({trial:true});
