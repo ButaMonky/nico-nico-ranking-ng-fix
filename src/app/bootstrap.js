@@ -18,6 +18,7 @@
           ? SearchItemAdapter.refetch(initialSourceUrl, window) : null
         const config = new Config(gmGetValue(), gmSetValue())
         await config.sync()
+        config.watchOtherTabs(window, document)
         if (typeof nrnSetConsoleConfig === 'function') nrnSetConsoleConfig(config)
         DetailUiTheme.apply(config, document, 'initial')
         DetailUiTheme.watch(config, document)

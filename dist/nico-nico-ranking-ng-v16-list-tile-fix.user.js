@@ -551,6 +551,20 @@
           return changed
         })
       },
+      // 中身を入れ替える。空にしてから足すと、その間に「全部消された」と通知されて
+      // NG記憶まで消えるので、1回で置き換えて1回だけ知らせる。
+      replaceAll(values) {
+        var seen = new Set(), next = []
+        for (var entry of values) {
+          var normalized = this._normalizeStoredEntry(entry), key = this._normalizeValue(valueIfObj(entry))
+          if (!seen.has(key)) { seen.add(key); next.push(normalized) }
+        }
+        if (JSON.stringify(next) === JSON.stringify(this.arrayWithText)) return false
+        this._arrayWithText = next
+        this._contentsChanged()
+        this._persistAndEmit()
+        return true
+      },
       clear() {
         if (!this.arrayWithText.length) return
         this._arrayWithText = []
@@ -916,6 +930,42 @@
         return result
       })
     }
+    // 161.27: 別のタブで変えた設定を取り込む。取り込まないと、前から開いていたタブで何か変えたときに
+    // 古い内容で上書きしたり、そのタブが知らないNGの記憶を消したりする。
+    // 全部読んでから書き換え、そのあとで変わった分だけ 'changed' を知らせる。
+    Config.prototype.refresh = function() {
+      if (this._refreshing) return this._refreshing
+      const isList = s => 'arrayWithText' in s
+      const current = s => JSON.stringify(isList(s) ? s.arrayWithText : s.value)
+      const stores = Object.values(this).filter(s => s && typeof s === 'object' && typeof s.getValue === 'function'
+        && s.key !== 'ngMovieVisible' && s.key !== 'ngPeekReason')
+      const before = stores.map(current)
+      this._refreshing = Promise.all(stores.map(s => s.getValue(s.key, isList(s) ? '[]' : s.defaultValue))).then(raws => {
+        const changed = []
+        stores.forEach((s, i) => {
+          if (current(s) !== before[i]) return // 読んでいる間にこのタブで変えた
+          const next = isList(s) ? JSON.parse(raws[i]).map(s._normalizeStoredEntry.bind(s)) : raws[i]
+          if (s.key === 'selfAdMode' && !['off','mark','ng'].includes(next)) return
+          if (JSON.stringify(next) === before[i]) return
+          if (isList(s)) { s._arrayWithText = next; s._contentsChanged() } else s._value = next
+          changed.push(s)
+        })
+        this._nrnRefreshing = true
+        try { for (const s of changed) s.emit('changed', isList(s) ? s.set : s.value) }
+        finally { this._nrnRefreshing = false }
+        return changed.map(s => s.key)
+      }).finally(() => { this._refreshing = null })
+      return this._refreshing
+    }
+    Config.prototype.watchOtherTabs = function(win, doc) {
+      const pull = () => {
+        if (doc.visibilityState === 'hidden') return
+        this.refresh().catch(e => console.warn('[NicoNicoRankingNG settings]', e))
+      }
+      win.addEventListener('focus', pull)
+      win.addEventListener('pageshow', pull)
+      doc.addEventListener('visibilitychange', pull)
+    }
     Config.prototype.toCSV = async function(targetTypes) {
       await this.sync()
       var csvTexts = []
@@ -1003,8 +1053,9 @@
         const v = data.values[s.key]
         if (isArrayStore(s)) {
           if (!Array.isArray(v)) continue
-          if (mode === 'replace') s.clear()
-          s.addAll(v.filter(x => x != null && x !== ''))
+          const entries = v.filter(x => x != null && x !== '')
+          if (mode === 'replace') s.replaceAll(entries)
+          else s.addAll(entries)
           changed++
         } else if (s.key === 'advancedNgRulesJson' && mode !== 'replace') {
           const mine = AdvancedNgRules.parse(s.value), ids = new Set(mine.map(r => r.id))
@@ -1072,6 +1123,8 @@
       let opened = null
       try { const s = snapshot(config); if (entriesOf(s).size) opened = s } catch (e) {}
       const later = () => {
+        // 別のタブの変更を取り込んだだけのときは控えない（控えは変更したタブが取る）
+        if (config._nrnRefreshing) { opened = null; return }
         if (timer) clearTimeout(timer)
         timer = setTimeout(() => { timer = null; try { if (opened) { saveAuto(config, 'auto', opened); opened = null } saveAuto(config, 'auto') } catch (e) {} }, delayMs ?? 5000)
       }
@@ -2614,6 +2667,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
   //
   // 消える条件（日時では消さない）:
   //   - そのNG設定を削除・変更したとき、グループごと削除（設定読み込み後に確定）
+  //     一時停止・OFF・画面の限定の間は消さずに残し、隠すのにだけ使わない
   //   - 通常の判定でNGでなくなった動画（タグ変更など）は、その1件を削除
   //   - 合計が上限を超えたとき、いちばん大きいグループの古い順に削除
   // 「必ず表示」を変えても消さない。例外に当たり得る候補は CandidateFilter が
@@ -2639,13 +2693,13 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
 
     // Enabled advanced rules -> per-rule key. Editing one rule's condition
     // (or disabling it) changes only that rule's key.
-    const ruleKeys = function(enabled, json) {
+    const ruleKeys = function(enabled, json, paused) {
       const map = new Map()
       if (!enabled || typeof AdvancedNgRules === 'undefined') return map
       for (const rule of AdvancedNgRules.parse(json)) {
         // BRUSH-074: a rule that depends on the current page or search is
         // not a property of the video, so it is never remembered.
-        if (rule.enabled && !(AdvancedNgRules.usesContext && AdvancedNgRules.usesContext(rule.expression))) map.set(rule.id, 'r:' + hash(rule.id + '\u0000' + JSON.stringify(rule.expression)))
+        if ((rule.enabled || paused) && !(AdvancedNgRules.usesContext && AdvancedNgRules.usesContext(rule.expression))) map.set(rule.id, 'r:' + hash(rule.id + '\u0000' + JSON.stringify(rule.expression)))
       }
       return map
     }
@@ -3004,8 +3058,23 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       if (saveTimer === null) saveTimer = setTimeout(persist, 1500)
     }
 
+    // 161.27: 一時停止・OFF・画面の限定で今は効かない設定も「残っている」。
+    // その間は隠すのに使わないだけで（valid が false）、記憶は消さない。
+    const keptIndex = function(config) {
+      let paused = []
+      try { const v = JSON.parse(config.pausedNgEntriesJson?.value || '[]'); if (Array.isArray(v)) paused = v } catch (e) {}
+      const all = store => [...config[store]?.array || [], ...paused.filter(p => p && p.store === store).map(p => p.value)]
+      const idx = index({
+        userIds: all('ngUserIds'), channelIds: all('ngChannelIds'), userNames: all('ngUserNames'),
+        tags: all('ngTags'), lockedTags: all('ngLockedTags'), titles: all('ngTitles'),
+        lockCountEnabled: true, lockCountThreshold: config.ngLockedTagCountThreshold.value, meta: '{}',
+      })
+      idx.ruleKeys = new Set(ruleKeys(true, config.advancedNgRulesJson.value, true).values())
+      return idx
+    }
     // Delete every group whose NG setting no longer exists or changed.
-    const dropInvalidGroups = function(idx) {
+    const dropRemovedGroups = function(config) {
+      const idx = keptIndex(config)
       let dropped = 0
       for (const key of [...buckets.keys()]) {
         if (valid(key, idx)) continue
@@ -3024,7 +3093,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       const settingsChanged = function() {
         configIndex = null
         const idx = indexFor(config)
-        dropInvalidGroups(idx)
+        dropRemovedGroups(config)
         if (!early) return
         if (!enabled() || config.ngMovieVisible.value) { stopEarly(); return }
         const next = currentValid(idx)
@@ -3042,7 +3111,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       }).catch(() => {})
       for (const key of ['ngMovies','ngUserIds','ngChannelIds','ngUserNames','ngTags','ngLockedTags','ngTitles',
         'ngLockedTagCountEnabled','ngLockedTagCountThreshold','advancedNgRulesEnabled','advancedNgRulesJson',
-        'ngMovieVisible','ngVerdictCacheEnabled','useGetThumbInfo','ruleMetaJson',
+        'ngMovieVisible','ngVerdictCacheEnabled','useGetThumbInfo','ruleMetaJson','pausedNgEntriesJson',
         'allowUserIds','allowChannelIds','allowTags','autoAllowSourcesJson','autoAllowDataJson']) {
         config[key]?.on?.('changed', settingsChanged)
       }
@@ -3071,7 +3140,8 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
               schedulePersist()
             }
             if (wasHidden) stats.confirmed++
-          } else if (!movie.ng && removeId(movie.id)) {
+          // 一時停止中の設定で覚えた分は、表示されても忘れない
+          } else if (!movie.ng && valid(byId.get(movie.id), indexFor(config)) && removeId(movie.id)) {
             removedIds.add(movie.id)
             if (early) early.hidden.delete(movie.id)
             stats.cleared++
@@ -6477,7 +6547,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
     sessionDetailCacheMaxEntries: 'キャッシュ件数の上限です。古いものから削除します。',
     siteHealthNoticeEnabled: '画面を開いて約6秒後に、カードの読み取り・ページ内データ・動画情報の取得が想定どおりか点検し、合わない箇所があれば右下に表示します。「診断をコピー」の内容（URL・動画ID・名前は含みません）を開発者に渡すと原因を特定しやすくなります。',
     zenzaShareEnabled: '隠す動画のIDと、IDでNGにした投稿者・チャンネルを、このブラウザの www.nicovideo.jp の保存領域へ書き出します。「NGになった動画を記憶する」がOFFのときは、手で登録したNG動画IDと投稿者、補充で読み込む前に外した動画だけを渡します。',
-    ngVerdictCacheEnabled: 'タグ・投稿者・ロックタグ数・複合NGでNGと確定した動画IDを、NGの理由になった設定ごとに記憶し、次回は詳細取得を待たずに表示前から隠します。AutoFillも記憶済みの候補を通信せずに除外します。その設定を削除・変更すると、その設定の記憶だけをまとめて消します（複合NGはルール1件ごと）。通常の判定でNGでなくなった動画は記憶から消えて表示に戻ります。日時では消しません。手動の「NG動画ID」一覧には追加しません。上限20万件（約2MB）。',
+    ngVerdictCacheEnabled: 'タグ・投稿者・ロックタグ数・複合NGでNGと確定した動画IDを、NGの理由になった設定ごとに記憶し、次回は詳細取得を待たずに表示前から隠します。AutoFillも記憶済みの候補を通信せずに除外します。その設定を削除・変更すると、その設定の記憶だけをまとめて消します（複合NGはルール1件ごと）。通常の判定でNGでなくなった動画は記憶から消えて表示に戻ります。一時停止やOFFの間は消さずに残します。日時では消しません。手動の「NG動画ID」一覧には追加しません。上限20万件（約2MB）。',
     autoFillAdMode: '追加動画の広告リボン・提供者表示の取得範囲です。広告者照合の警告・複合NGとは独立しています。無駄を抑えるには「表示動画のみ」を選んでください。',
     selfAdWarningEnabled: '広告者一覧を確認し、投稿者本人によるニコニ広告の可能性を警告します。追加通信が発生します。',
     hoverPreviewEnabled: '既定OFF。自動追加カードにマウスを約0.2秒乗せてから、1件だけ読み込みます。最大30秒、最初は無音。離脱・画面外・タブ非表示で停止します。実サイトでの再生は確認中です。コメントNGを安全に反映できない場合は映像のみ表示します。公式カードのプレビューは変更しません。',
@@ -22297,6 +22367,7 @@ var CardActions = (function () {
           ? SearchItemAdapter.refetch(initialSourceUrl, window) : null
         const config = new Config(gmGetValue(), gmSetValue())
         await config.sync()
+        config.watchOtherTabs(window, document)
         if (typeof nrnSetConsoleConfig === 'function') nrnSetConsoleConfig(config)
         DetailUiTheme.apply(config, document, 'initial')
         DetailUiTheme.watch(config, document)

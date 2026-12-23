@@ -23,6 +23,7 @@
   //
   // 消える条件（日時では消さない）:
   //   - そのNG設定を削除・変更したとき、グループごと削除（設定読み込み後に確定）
+  //     一時停止・OFF・画面の限定の間は消さずに残し、隠すのにだけ使わない
   //   - 通常の判定でNGでなくなった動画（タグ変更など）は、その1件を削除
   //   - 合計が上限を超えたとき、いちばん大きいグループの古い順に削除
   // 「必ず表示」を変えても消さない。例外に当たり得る候補は CandidateFilter が
@@ -48,13 +49,13 @@
 
     // Enabled advanced rules -> per-rule key. Editing one rule's condition
     // (or disabling it) changes only that rule's key.
-    const ruleKeys = function(enabled, json) {
+    const ruleKeys = function(enabled, json, paused) {
       const map = new Map()
       if (!enabled || typeof AdvancedNgRules === 'undefined') return map
       for (const rule of AdvancedNgRules.parse(json)) {
         // BRUSH-074: a rule that depends on the current page or search is
         // not a property of the video, so it is never remembered.
-        if (rule.enabled && !(AdvancedNgRules.usesContext && AdvancedNgRules.usesContext(rule.expression))) map.set(rule.id, 'r:' + hash(rule.id + '\u0000' + JSON.stringify(rule.expression)))
+        if ((rule.enabled || paused) && !(AdvancedNgRules.usesContext && AdvancedNgRules.usesContext(rule.expression))) map.set(rule.id, 'r:' + hash(rule.id + '\u0000' + JSON.stringify(rule.expression)))
       }
       return map
     }
@@ -413,8 +414,23 @@
       if (saveTimer === null) saveTimer = setTimeout(persist, 1500)
     }
 
+    // 161.27: 一時停止・OFF・画面の限定で今は効かない設定も「残っている」。
+    // その間は隠すのに使わないだけで（valid が false）、記憶は消さない。
+    const keptIndex = function(config) {
+      let paused = []
+      try { const v = JSON.parse(config.pausedNgEntriesJson?.value || '[]'); if (Array.isArray(v)) paused = v } catch (e) {}
+      const all = store => [...config[store]?.array || [], ...paused.filter(p => p && p.store === store).map(p => p.value)]
+      const idx = index({
+        userIds: all('ngUserIds'), channelIds: all('ngChannelIds'), userNames: all('ngUserNames'),
+        tags: all('ngTags'), lockedTags: all('ngLockedTags'), titles: all('ngTitles'),
+        lockCountEnabled: true, lockCountThreshold: config.ngLockedTagCountThreshold.value, meta: '{}',
+      })
+      idx.ruleKeys = new Set(ruleKeys(true, config.advancedNgRulesJson.value, true).values())
+      return idx
+    }
     // Delete every group whose NG setting no longer exists or changed.
-    const dropInvalidGroups = function(idx) {
+    const dropRemovedGroups = function(config) {
+      const idx = keptIndex(config)
       let dropped = 0
       for (const key of [...buckets.keys()]) {
         if (valid(key, idx)) continue
@@ -433,7 +449,7 @@
       const settingsChanged = function() {
         configIndex = null
         const idx = indexFor(config)
-        dropInvalidGroups(idx)
+        dropRemovedGroups(config)
         if (!early) return
         if (!enabled() || config.ngMovieVisible.value) { stopEarly(); return }
         const next = currentValid(idx)
@@ -451,7 +467,7 @@
       }).catch(() => {})
       for (const key of ['ngMovies','ngUserIds','ngChannelIds','ngUserNames','ngTags','ngLockedTags','ngTitles',
         'ngLockedTagCountEnabled','ngLockedTagCountThreshold','advancedNgRulesEnabled','advancedNgRulesJson',
-        'ngMovieVisible','ngVerdictCacheEnabled','useGetThumbInfo','ruleMetaJson',
+        'ngMovieVisible','ngVerdictCacheEnabled','useGetThumbInfo','ruleMetaJson','pausedNgEntriesJson',
         'allowUserIds','allowChannelIds','allowTags','autoAllowSourcesJson','autoAllowDataJson']) {
         config[key]?.on?.('changed', settingsChanged)
       }
@@ -480,7 +496,8 @@
               schedulePersist()
             }
             if (wasHidden) stats.confirmed++
-          } else if (!movie.ng && removeId(movie.id)) {
+          // 一時停止中の設定で覚えた分は、表示されても忘れない
+          } else if (!movie.ng && valid(byId.get(movie.id), indexFor(config)) && removeId(movie.id)) {
             removedIds.add(movie.id)
             if (early) early.hidden.delete(movie.id)
             stats.cleared++

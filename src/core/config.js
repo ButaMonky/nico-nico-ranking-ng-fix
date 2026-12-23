@@ -311,6 +311,42 @@
         return result
       })
     }
+    // 161.27: 別のタブで変えた設定を取り込む。取り込まないと、前から開いていたタブで何か変えたときに
+    // 古い内容で上書きしたり、そのタブが知らないNGの記憶を消したりする。
+    // 全部読んでから書き換え、そのあとで変わった分だけ 'changed' を知らせる。
+    Config.prototype.refresh = function() {
+      if (this._refreshing) return this._refreshing
+      const isList = s => 'arrayWithText' in s
+      const current = s => JSON.stringify(isList(s) ? s.arrayWithText : s.value)
+      const stores = Object.values(this).filter(s => s && typeof s === 'object' && typeof s.getValue === 'function'
+        && s.key !== 'ngMovieVisible' && s.key !== 'ngPeekReason')
+      const before = stores.map(current)
+      this._refreshing = Promise.all(stores.map(s => s.getValue(s.key, isList(s) ? '[]' : s.defaultValue))).then(raws => {
+        const changed = []
+        stores.forEach((s, i) => {
+          if (current(s) !== before[i]) return // 読んでいる間にこのタブで変えた
+          const next = isList(s) ? JSON.parse(raws[i]).map(s._normalizeStoredEntry.bind(s)) : raws[i]
+          if (s.key === 'selfAdMode' && !['off','mark','ng'].includes(next)) return
+          if (JSON.stringify(next) === before[i]) return
+          if (isList(s)) { s._arrayWithText = next; s._contentsChanged() } else s._value = next
+          changed.push(s)
+        })
+        this._nrnRefreshing = true
+        try { for (const s of changed) s.emit('changed', isList(s) ? s.set : s.value) }
+        finally { this._nrnRefreshing = false }
+        return changed.map(s => s.key)
+      }).finally(() => { this._refreshing = null })
+      return this._refreshing
+    }
+    Config.prototype.watchOtherTabs = function(win, doc) {
+      const pull = () => {
+        if (doc.visibilityState === 'hidden') return
+        this.refresh().catch(e => console.warn('[NicoNicoRankingNG settings]', e))
+      }
+      win.addEventListener('focus', pull)
+      win.addEventListener('pageshow', pull)
+      doc.addEventListener('visibilitychange', pull)
+    }
     Config.prototype.toCSV = async function(targetTypes) {
       await this.sync()
       var csvTexts = []
