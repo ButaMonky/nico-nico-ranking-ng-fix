@@ -102,7 +102,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       options = options || {}
       const doc = anchor.ownerDocument, win = doc.defaultView
       ensureCss(doc)
-      const pop = h(doc, 'div', {class:'nrn-ui-pop', role:options.role || 'menu', 'data-nrn-ui':'pop'})
+      const pop = h(doc, 'div', {class:'nrn-ui-pop' + (options.className ? ' ' + options.className : ''), role:options.role || 'menu', 'data-nrn-ui':'pop'})
       pop.append(content)
       doc.body.append(pop)
       // 画面に収まらないときは高さを詰めて中でスクロールする（下端が画面外に出ると下の項目が押せない）。
