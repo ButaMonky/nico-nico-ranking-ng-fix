@@ -139,6 +139,14 @@ for(const height of [320,520]){
   await page.locator('.nrn-ui-menuitem',{hasText:'設定を開く'}).click({trial:true});
 }
 await page.setViewportSize(size);
+// 広い画面では内訳と設定が横に並び、狭い画面では縦に並んで画面内に収まる
+const cols=()=>page.evaluate(()=>{const r=s=>document.querySelector(s).getBoundingClientRect();return {page:r('.nrn-hm-page'),set:r('.nrn-hm-settings'),pop:r('.nrn-hm-pop'),width:document.documentElement.clientWidth}});
+await page.setViewportSize({width:1200,height:670});
+let c=await cols();assert.ok(c.set.left>=c.page.right-1,'two columns');assert.ok(c.pop.right<=c.width,'inside window');
+await page.setViewportSize({width:500,height:670});
+await page.waitForFunction(()=>document.querySelector('.nrn-hm-pop').getBoundingClientRect().right<=document.documentElement.clientWidth);
+c=await cols();assert.ok(c.set.top>=c.page.bottom-1,'stacked when narrow');
+await page.setViewportSize(size);
 // この検索ではNGを使わない
 await page.locator('.nrn-ui-switchrow',{hasText:'この検索ではNGを使わない'}).locator('input').click();
 await page.waitForFunction(()=>document.querySelectorAll('.nrn-is-ng.nrn-hide').length===0);
