@@ -5993,7 +5993,6 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
     display:flex; align-items:center; justify-content:space-between; gap:16px;
     padding:16px 20px;
     background:color-mix(in srgb, var(--panel) 92%, transparent);
-    backdrop-filter: blur(12px);
     border-bottom:1px solid var(--line);
   }
   .title { font-size:18px; font-weight:700; }
@@ -9185,7 +9184,7 @@ html[data-nrn-ui-theme="dark"] .nrn-contributor-ng-name-button:hover {
         back.style.backgroundColor = 'black'
         back.style.opacity = '0.58'
         back.style.zIndex = '10000'
-        back.style.backdropFilter = 'blur(3px)'
+        // 背景はぼかさない。全画面のぼかしは、入力の1文字ごとに画面全体の描き直しを重くする。
         back.style.position = 'fixed'
         back.style.top = '0'
         back.style.left = '0'
@@ -12988,13 +12987,21 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       return {append:body && root.elem.contains(body) ? body : root.elem}
     }
     // 自動モードで出す項目: 有効なNG条件が使っている項目
+    // 組み合わせルールの解析はカードの描き直しのたびに走らせず、内容が変わったときだけにする
+    let ruleFields = {json:null, fields:[]}
+    function fieldsOfRules(json) {
+      if (ruleFields.json !== json) {
+        const fields = new Set()
+        const walk = node => { if (!node) return; if (node.kind === 'condition') fields.add(node.field); for (const c of node.children || []) walk(c) }
+        for (const rule of AdvancedNgRules.parse(json)) if (rule.enabled) walk(rule.expression)
+        ruleFields = {json, fields:[...fields]}
+      }
+      return ruleFields.fields
+    }
     function relevantFields(config) {
       const fields = new Set()
       if (config.ngLockedTagCountEnabled.value || config.ngLockedTags.array.length) fields.add('lockedTagCount')
-      if (config.advancedNgRulesEnabled.value) {
-        const walk = node => { if (!node) return; if (node.kind === 'condition') fields.add(node.field); for (const c of node.children || []) walk(c) }
-        for (const rule of AdvancedNgRules.parse(config.advancedNgRulesJson.value)) if (rule.enabled) walk(rule.expression)
-      }
+      if (config.advancedNgRulesEnabled.value) for (const field of fieldsOfRules(config.advancedNgRulesJson.value)) fields.add(field)
       if (fields.has('lockedTag')) fields.add('lockedTagCount')
       return fields
     }
@@ -13032,10 +13039,12 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
         info.replaceChildren(...chips, tags || '')
       }
       // 投稿者の行は後から足されたり差し替えられたりするので、そのときは置き直す。
+      // 置き直せる条件は ownerPlace と揃える。置けないのに「置き直す」と答えると、
+      // 描き直し→変化の検知→描き直しが毎フレーム続く（広告のカードで起きた）。
       const needsMove = () => {
         const owner = info && ownerElem(root)
         if (!owner || owner.nextElementSibling === info) return false
-        return owner.parentElement === info.parentElement || canWrap(owner) || canBeLine(owner.parentElement, root)
+        return canWrap(owner) || canBeLine(owner.parentElement, root)
       }
       function renderReason() {
         const visibleNg = movie.ng && root.elem.classList.contains('nrn-is-ng') && !root.elem.classList.contains('nrn-hide')
