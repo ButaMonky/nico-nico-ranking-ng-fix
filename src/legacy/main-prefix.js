@@ -78,7 +78,7 @@
     // Short-lived successful metadata only; NG decisions always use current settings.
     var recentDetails = new Map()
     // 161.12: 次のページ用に先読みした詳細。読んでいる間に消えないよう長めに持つ。
-    var prefetchedDetails = new Map(), prefetchedTtl = 10 * 60 * 1000
+    var prefetchedDetails = new Map(), prefetchedTtl = 30 * 60 * 1000
     var createThumbInfoRequester = function(movies, movieViewModes, diagnostics) {
       var disposed = false, scheduled = false
       var watched = new Set()
@@ -164,12 +164,12 @@
             inspecting.delete(videoId)
           }
           prefetcher = new ThumbInfo(gmXmlHttpRequest(),
-              Math.min(3, Number(movies.config.thumbInfoConcurrency.value) || 3))
+              Math.min(12, Number(movies.config.thumbInfoConcurrency.value) || 3))
             .on('completed', function(info) {
               var now = Date.now()
               info = {...info,fetchedAt:now}
               prefetchedDetails.set(info.id, {info:info, at:now})
-              while (prefetchedDetails.size > 512) prefetchedDetails.delete(prefetchedDetails.keys().next().value)
+              while (prefetchedDetails.size > 1024) prefetchedDetails.delete(prefetchedDetails.keys().next().value)
               settle(info.id, info)
             })
             .on('errorOccurred', function(result) { settle(result.id, result) })
