@@ -29,7 +29,6 @@
 .nrn-hm-row { display:flex; align-items:center; gap:8px; min-height:30px; padding:0 14px 0 20px; font-size:13px; }
 .nrn-hm-row > span:first-child { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .nrn-hm-row small { color:var(--nrn-ui-sub); font-size:12px; }
-.nrn-hm-row.active { background:var(--nrn-ui-accent-soft); }
 .nrn-hm-select { font:inherit; font-size:13px; border:1px solid var(--nrn-ui-line); border-radius:6px; background:var(--nrn-ui-bg); color:var(--nrn-ui-text); padding:2px 4px; }
 `
     function create(page, model) {
@@ -67,15 +66,17 @@
           h('b', {text: off ? 'NGを使っていません' : counts.total + '件を隠しています'})))
         box.append(h('div', {class:'nrn-hm-cols'}, left, right))
         left.append(UiKit.switchRow(doc, '隠した動画をすべて表示', null, config.ngMovieVisible.value, v => { config.ngMovieVisible.value = v }))
-        const peek = config.ngPeekReason.value
         const reasons = NgActions.breakdown(onPageMovies()).slice(0, 6)
         for (const r of reasons) {
-          const active = peek === r.key
-          const b = h('button', {type:'button', class:'nrn-ui-link', text: active ? '戻す' : 'この分だけ見る'})
-          b.addEventListener('click', () => { config.ngPeekReason.value = active ? null : r.key; refresh() })
-          left.append(h('div', {class:'nrn-hm-row' + (active ? ' active' : '')}, h('span', {text:r.label}), h('b', {text:String(r.count)}), b))
+          const b = h('button', {type:'button', class:'nrn-ui-link', text:'この分だけ見る'})
+          b.addEventListener('click', () => { close(); NgOwnerList.openVideos(page, model, r) })
+          left.append(h('div', {class:'nrn-hm-row'}, h('span', {text:r.label}), h('b', {text:String(r.count)}), b))
         }
-        if (counts.excluded) left.append(h('div', {class:'nrn-hm-row', title:'「隠した動画をすべて表示」で見られます'}, h('span', {text:'補充のときに読み込む前に除外'}), h('b', {text:String(counts.excluded)})))
+        if (counts.excluded) {
+          const b = h('button', {type:'button', class:'nrn-ui-link', text:'見る'})
+          b.addEventListener('click', () => { close(); NgOwnerList.openVideos(page, model, {key:null, label:'補充のときに読み込む前に除外'}) })
+          left.append(h('div', {class:'nrn-hm-row'}, h('span', {text:'補充のときに読み込む前に除外'}), h('b', {text:String(counts.excluded)}), b))
+        }
         const carried = typeof page._autoFillShownBefore === 'function' ? page._autoFillShownBefore() : 0
         if (carried) left.append(h('div', {class:'nrn-hm-row'}, h('span', {text:'前のページで表示済みのため省略'}), h('b', {text:String(carried)})))
         if (warning) {
@@ -141,7 +142,6 @@
         dispose() {
           close(); elem.remove(); offAction(); doc.removeEventListener('keydown', onKey)
           for (const [k, fn] of listeners) config[k].off('changed', fn)
-          if (config.ngPeekReason.value) config.ngPeekReason.value = null
         }
       }
     }

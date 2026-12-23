@@ -6,7 +6,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.25
+// @version      161.26
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -210,7 +210,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.25'
+  var NRN_VERSION = '161.26'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -729,8 +729,8 @@
       this.ngUserNames = arrayStore('ngUserNames', true)
       this.ngChannelIds = arrayStore('ngChannelIds')
       this.ngMovieVisible = ngMovieVisibleStore()
-      // 161: ヘッダーのメニューの「この分だけ見る」。保存しない一時的な値で、
-      // 隠れている理由のキー（NgActions.reasonsOf の key）を入れる。null で通常。
+      // 保存しない一時的な値。理由のキーを入れるとその理由の動画を隠さない。161.26 で「この分だけ見る」が
+      // 別の一覧になってからは、「今回だけ表示」の変化を知らせるためだけに使う。
       this.ngPeekReason = (function() {
         var value
         return new Store(function(_, d) { return value === undefined ? d : value }, function(_, v) { value = v }, 'ngPeekReason', null)
@@ -13418,7 +13418,11 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
   // 【役割】このページでNGになった動画を投稿者ごとにまとめた一覧。フォロワー数を見て、
   //         間違ってNGした投稿者を見つけ、その場で「必ず表示」にできる。
   //         フォロワーが決めた人数を超える投稿者を隠しているときは、ヘッダーで警告する。
+  //         投稿者ごとに、このページで隠した動画を再生数の多い順に3本、サムネイルと数字つきで出す。
+  //         数字と画像は手元にある一覧やカードのものを使い、そのための問い合わせはしない。
   //         フォロワーは自演もあるので、NGは自動で外さない。「今後は表示しない」かIDでNGした投稿者は警告しない。
+  //         openVideos は「この分だけ見る」の一覧。ページのカードは戻さず、サムネイルと題名と数字だけを
+  //         少しずつ描くので、何千本あっても重くならない。
   // 【定義する名前】NgOwnerList
   // 【注意】フォロワー数の取得は同時3件まで。取れた結果は端末に1日保存して使い回す。
   //         警告がオンなら、隠した投稿者の分はページを開いたときにも取りに行く。
@@ -13430,35 +13434,80 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
     let queue = null, store = null, ready = Promise.resolve(), saveTimer = null, blockedUntil = 0
     const PARKED_LABEL = {movieId:'動画ID', verdictCache:'前にNGと判定', title:'タイトル', advanced:'組み合わせ'}
     const CSS = `
-.nrn-ui-sheet.nrn-ol { width:min(760px, calc(100vw - 24px)); display:flex; flex-direction:column; overflow:hidden; }
+.nrn-ui-sheet.nrn-ol { width:min(860px, calc(100vw - 24px)); display:flex; flex-direction:column; overflow:hidden; }
 .nrn-ol-tools { display:flex; align-items:center; gap:10px; padding:0 16px 8px; font-size:12px; color:var(--nrn-ui-sub); }
 .nrn-ol-tools > span { flex:1; }
 .nrn-ol-list { position:relative; overflow:auto; min-height:80px; border-top:1px solid var(--nrn-ui-line); }
-.nrn-ol-row { display:grid; grid-template-columns:40px minmax(0,1fr) 108px 128px; gap:12px; align-items:center; padding:8px 16px; border-bottom:1px solid var(--nrn-ui-line); content-visibility:auto; contain-intrinsic-size:auto 62px; }
+.nrn-ol-row { display:grid; grid-template-columns:40px 150px minmax(0,1fr) 128px; gap:12px; align-items:start; padding:8px 16px; border-bottom:1px solid var(--nrn-ui-line); content-visibility:auto; contain-intrinsic-size:auto 128px; }
 .nrn-ol-icon { width:40px; height:40px; border-radius:50%; object-fit:cover; background:var(--nrn-ui-bg2); }
 .nrn-ol-row.warn { box-shadow:inset 4px 0 0 var(--nrn-ui-selfad); }
 .nrn-ol-row.warn .nrn-ol-followers, .nrn-ol-row.warn .nrn-ol-followers b { color:var(--nrn-ui-selfad); }
 .nrn-ol-row.allowed { background:var(--nrn-ui-accent-soft); box-shadow:none; }
+.nrn-ol-settings { display:flex; flex-wrap:wrap; column-gap:12px; }
 .nrn-ol-warnset { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:0 16px 8px; font-size:12px; color:var(--nrn-ui-sub); }
 .nrn-ol-warnset input[type="number"] { width:72px; font:inherit; font-size:13px; border:1px solid var(--nrn-ui-line); border-radius:6px; background:var(--nrn-ui-bg); color:var(--nrn-ui-text); padding:2px 6px; }
 .nrn-ol-row > div { min-width:0; }
 .nrn-ol-name { font-weight:700; font-size:13px; color:var(--nrn-ui-text); }
 .nrn-ol-row small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--nrn-ui-sub); }
-.nrn-ol-row small a { color:inherit; }
+.nrn-ol-row > div > small { white-space:normal; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; }
+.nrn-ol-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:14px 10px; padding:12px 16px; }
+.nrn-ol-grid .nrn-ol-video { content-visibility:auto; contain-intrinsic-size:auto 140px; }
+.nrn-ol-grid small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--nrn-ui-sub); }
+.nrn-ol-end { height:1px; }
+.nrn-ol-videos { display:grid; grid-template-columns:repeat(3,minmax(0,136px)); gap:10px; }
+.nrn-ol-video { display:block; min-width:0; color:inherit; text-decoration:none; }
+.nrn-ol-thumb { position:relative; display:block; aspect-ratio:16/9; border-radius:6px; overflow:hidden; background:var(--nrn-ui-bg2); }
+.nrn-ol-thumb img { width:100%; height:100%; object-fit:cover; display:block; }
+.nrn-ol-time { position:absolute; right:3px; bottom:3px; font-size:10px; line-height:14px; padding:0 3px; border-radius:2px; color:#fff; background:rgba(0,0,0,.75); }
+.nrn-ol-row .nrn-ol-title { margin-top:3px; color:var(--nrn-ui-text); }
+.nrn-ol-stats { display:flex; flex-wrap:wrap; column-gap:8px; font-size:11px; color:var(--nrn-ui-sub); font-variant-numeric:tabular-nums; }
+.nrn-ol-stats span { display:inline-flex; align-items:center; gap:3px; }
+.nrn-ol-stats svg { width:10px; height:10px; fill:currentColor; opacity:.7; }
 .nrn-ol-actions { display:flex; flex-direction:column; align-items:center; gap:4px; }
 .nrn-ol-actions .nrn-ui-btn { width:100%; }
 .nrn-ol-actions .nrn-ui-link { font-size:12px; }
-.nrn-ol-confirmed { margin-left:8px; font-size:12px; color:var(--nrn-ui-sub); border:1px solid var(--nrn-ui-line); border-radius:4px; padding:0 4px; }
-.nrn-ol-followers { text-align:right; font-size:12px; color:var(--nrn-ui-sub); }
-.nrn-ol-followers b { display:block; font-size:16px; color:var(--nrn-ui-text); font-variant-numeric:tabular-nums; }
-.nrn-ol-row[hidden], .nrn-ol-actions [hidden] { display:none; }
+.nrn-ol-confirmed { display:inline-block; margin-right:8px; font-size:12px; color:var(--nrn-ui-sub); border:1px solid var(--nrn-ui-line); border-radius:4px; padding:0 4px; }
+.nrn-ol-followers { font-size:12px; color:var(--nrn-ui-sub); }
+.nrn-ol-followers b { margin-right:3px; font-size:16px; color:var(--nrn-ui-text); font-variant-numeric:tabular-nums; }
+.nrn-ol-row[hidden], .nrn-ol-actions [hidden], .nrn-ol-confirmed[hidden] { display:none; }
 .nrn-ol-empty { padding:24px 16px; text-align:center; color:var(--nrn-ui-sub); }
 `
+    const STAT_ICONS = {views:['再生', 'M3 2l7 4-7 4z'], comments:['コメント', 'M1 2h10v6H6L3 11V8H1z'],
+      likes:['いいね', 'M6 11C-1 6 1 1.5 3.5 1.5 5 1.5 6 3 6 3s1-1.5 2.5-1.5C11 1.5 13 6 6 11z']}
+    const known = (...values) => values.find(v => Number.isSafeInteger(v) && v >= 0) ?? null
+    const imageUrl = url => typeof url === 'string' && url.startsWith('https://') ? url : ''
+    // 読み込む前に外した候補（一覧のAPI・HTMLの項目）にある数字と画像
+    function itemFacts(item) {
+      const search = item.__nrnSearchItem, t = item.thumbnail || {}
+      return {views:known(search?.viewCount, item.count?.view), comments:known(search?.commentCount, item.count?.comment),
+        likes:known(search?.likeCount, item.count?.like), duration:known(search?.durationSeconds, item.duration) || null,
+        thumb:imageUrl(t.listingUrl) || imageUrl(t.middleUrl) || imageUrl(t.url) || imageUrl(t.nHdUrl)}
+    }
+    // カードの「9.8万」「5,207」のような表示を数にする
+    function shownNumber(text) {
+      const m = String(text ?? '').trim().match(/^([0-9][0-9,]*(?:\.[0-9]+)?)(万|億)?$/)
+      return m ? Math.round(Number(m[1].replace(/,/g, '')) * (m[2] === '億' ? 1e8 : m[2] === '万' ? 1e4 : 1)) : null
+    }
+    // 画面にあるNGカードの数字と画像。ランキングのように一覧データに数字が無いときはカードの表示から読む
+    // （本家のカードは 再生・コメント・いいね・マイリスト の順）。
+    function cardFacts(movie, elem) {
+      const image = elem.querySelector?.('img[src*="/thumbnails/"]')
+      const shown = [...elem.querySelectorAll?.('p.ff_metaNumber > span') || []].map(e => shownNumber(e.textContent))
+      const time = String(elem.querySelector?.('a time span')?.textContent || '').trim().match(/^([0-9]+):([0-5][0-9])$/)
+      return {views:known(movie.viewCount, shown[0]), comments:known(movie.commentCount, shown[1]), likes:known(movie.likeCount, shown[2]),
+        duration:known(movie.durationSeconds, time && Number(time[1]) * 60 + Number(time[2])) || null, thumb:imageUrl(image?.getAttribute('src'))}
+    }
+    // あとから分かった数字や画像を足す
+    function fill(video, facts) {
+      for (const [k, v] of Object.entries(facts)) if (v !== null && v !== '' && v !== undefined) video[k] = v
+    }
+    // 再生数の多い順に3本。再生数が分からないものは後ろ。
+    const topVideos = videos => [...videos].sort((a, b) => (b.views ?? -1) - (a.views ?? -1)).slice(0, 3)
     // 集めた1件を投稿者ごとの行にまとめる。owner が分からないものは unknown に数える。
     function collect(page, model) {
       const owners = new Map(), seen = new Set(), pending = []
       let unknown = 0
-      const put = (owner, videoId, title, reasons, movie) => {
+      const put = (owner, videoId, title, reasons, facts, movie) => {
         if (seen.has(videoId)) return
         seen.add(videoId)
         const id = owner && owner.id != null && owner.id !== '' ? OwnerId.canonical(owner.id) : null
@@ -13470,20 +13519,22 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
         // 画面や検索データにあったアイコン（無ければユーザーはIDから作れる）
         const icon = owner.iconUrl || (movie?.owner?.type === owner.type && String(movie.owner.id) === id ? movie.owner.iconUrl : null)
         if (!row.icon && icon) row.icon = icon
-        row.videos.push({id:videoId, title:title || videoId})
+        const video = {id:videoId, title:title || videoId}
+        fill(video, facts)
+        row.videos.push(video)
         for (const r of reasons) row.reasons.add(r)
       }
       for (const r of page.movieRoots || []) {
         if (!r.elem || !r.elem.isConnected || !r.movieId) continue
         const movie = model.movies.get(r.movieId)
-        if (movie && movie.ng) put(movie.contributor, movie.id, movie.title, NgActions.reasonsOf(movie).map(x => x.label), movie)
+        if (movie && movie.ng) put(movie.contributor, movie.id, movie.title, NgActions.reasonsOf(movie).map(x => x.label), cardFacts(movie, r.elem), movie)
       }
       // 補充が、カードを作る前に除外した候補
       for (const item of page._autoFillNgExcludedItems?.() || []) {
         const owner = parkedOwner(item)
         if (owner && isAllowed(model.config, owner)) continue
         const reason = CandidateFilter.reason(item, model.config)
-        put(owner, item.id, item.title, [PARKED_LABEL[reason] || '読み込む前に除外'])
+        put(owner, item.id, item.title, [PARKED_LABEL[reason] || '読み込む前に除外'], itemFacts(item))
       }
       const rows = [...owners.values()].sort((a, b) => b.videos.length - a.videos.length)
       return {rows, unknown, pending}
@@ -13598,12 +13649,96 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       }}
     }
 
-    function open(page, model) {
-      const doc = page.doc, config = model.config, h = (...a) => UiKit.h(doc, ...a)
+    function ensureStyle(doc) {
       UiKit.ensureCss(doc)
       if (!doc.getElementById('nrn-owner-list-style')) {
-        (doc.head || doc.documentElement).append(h('style', {id:'nrn-owner-list-style', text:CSS}))
+        (doc.head || doc.documentElement).append(UiKit.h(doc, 'style', {id:'nrn-owner-list-style', text:CSS}))
       }
+    }
+    // 1本分。サムネイル、長さ、題名、数字（分からない数字は出さない）
+    function videoCard(doc, v) {
+      const h = (...a) => UiKit.h(doc, ...a), frame = h('span', {class:'nrn-ol-thumb'})
+      const stat = key => {
+        const [label, d] = STAT_ICONS[key], ns = 'http://www.w3.org/2000/svg'
+        const icon = doc.createElementNS(ns, 'svg'), path = doc.createElementNS(ns, 'path')
+        icon.setAttribute('viewBox', '0 0 12 12')
+        icon.setAttribute('aria-hidden', 'true')
+        path.setAttribute('d', d)
+        icon.append(path)
+        const value = v[key].toLocaleString('ja-JP')
+        return h('span', {title:label, 'aria-label':label + ' ' + value}, icon, value)
+      }
+      if (v.thumb) {
+        const image = h('img', {alt:'', loading:'lazy', decoding:'async'})
+        image.addEventListener('error', () => image.remove())
+        image.src = v.thumb
+        frame.append(image)
+      }
+      if (v.duration) frame.append(h('span', {class:'nrn-ol-time', text:Math.floor(v.duration / 60) + ':' + String(v.duration % 60).padStart(2, '0')}))
+      return h('a', {class:'nrn-ol-video', title:v.title, href:'https://www.nicovideo.jp/watch/' + v.id, target:'_blank', rel:'noopener noreferrer'},
+        frame, h('small', {class:'nrn-ol-title', text:v.title}),
+        h('span', {class:'nrn-ol-stats'}, ...Object.keys(STAT_ICONS).filter(k => v[k] != null).map(stat)))
+    }
+    // 理由の key で絞った、このページで隠した動画。key が null なら、読み込む前に外した分。
+    function videosFor(page, model, key) {
+      const out = [], seen = new Set()
+      const add = (id, title, owner, facts) => {
+        if (seen.has(id)) return
+        seen.add(id)
+        const video = {id, title:title || id, owner:owner?.name && !/^(user|ch):[0-9]+$/.test(owner.name) ? owner.name : ''}
+        fill(video, facts)
+        out.push(video)
+      }
+      if (key === null) {
+        for (const item of page._autoFillNgExcludedItems?.() || []) {
+          const owner = parkedOwner(item)
+          if (!owner || !isAllowed(model.config, owner)) add(item.id, item.title, owner, itemFacts(item))
+        }
+        return out
+      }
+      for (const r of page.movieRoots || []) {
+        if (!r.elem || !r.elem.isConnected || !r.movieId) continue
+        const movie = model.movies.get(r.movieId)
+        if (movie?.ng && NgActions.reasonsOf(movie).some(x => x.key === key)) add(movie.id, movie.title, movie.contributor, cardFacts(movie, r.elem))
+      }
+      return out
+    }
+    const BATCH = 120
+    function openVideos(page, model, {key, label}) {
+      const doc = page.doc, h = (...a) => UiKit.h(doc, ...a)
+      ensureStyle(doc)
+      const videos = videosFor(page, model, key)
+      return UiKit.sheet(doc, (box, close) => {
+        box.classList.add('nrn-ol')
+        const list = h('div', {class:'nrn-ol-list'}), grid = h('div', {class:'nrn-ol-grid'}), end = h('div', {class:'nrn-ol-end'})
+        const closeButton = h('button', {type:'button', class:'nrn-ui-btn', text:'閉じる'})
+        let drawn = 0, observer = null
+        const more = () => {
+          grid.append(...videos.slice(drawn, drawn + BATCH).map(v => {
+            const card = videoCard(doc, v)
+            if (v.owner) card.append(h('small', {text:v.owner}))
+            return card
+          }))
+          drawn = Math.min(videos.length, drawn + BATCH)
+          // 見えたままなら次の知らせが来ないので、見張り直す
+          observer?.unobserve(end)
+          if (drawn < videos.length) observer?.observe(end)
+        }
+        list.append(grid, end)
+        if (!videos.length) list.append(h('div', {class:'nrn-ol-empty', text:'見られる動画がありません'}))
+        box.append(h('h2', {text:label + ' ' + videos.length + '件'}),
+          h('div', {class:'nrn-ui-sheet-sub', text:'このページで隠した動画です。ページのカードは隠したままです。'}), list,
+          h('div', {class:'nrn-ui-sheet-foot'}, h('span'), closeButton))
+        closeButton.addEventListener('click', () => { observer?.disconnect(); close() })
+        const Observer = doc.defaultView.IntersectionObserver
+        if (Observer) observer = new Observer(entries => { if (entries.some(e => e.isIntersecting)) more() }, {root:list, rootMargin:'300px'})
+        more()
+      })
+    }
+
+    function open(page, model) {
+      const doc = page.doc, config = model.config, h = (...a) => UiKit.h(doc, ...a)
+      ensureStyle(doc)
       const abort = new AbortController()
       const byKey = new Map(), watched = new Set()
       let failed = 0, waiting = 0, stopped = false, unknownCount = 0, hovered = null, sortTimer = null, timer = null, loaded = false
@@ -13650,9 +13785,9 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
           warnAt.value = String(threshold(config))
           mark()
         })
-        box.append(heading, sub, h('div', {class:'nrn-ol-warnset'}, warnOn, h('label', {for:'nrn-ol-warn', text:'警告する'}),
+        box.append(heading, sub, h('div', {class:'nrn-ol-settings'}, h('div', {class:'nrn-ol-warnset'}, warnOn, h('label', {for:'nrn-ol-warn', text:'警告する'}),
             'フォロワーが', warnAt, '人を超える投稿者を隠しているとき（IDでNGした相手は除く）'),
-          h('div', {class:'nrn-ol-warnset'}, showListed, h('label', {for:'nrn-ol-listed', text:'IDでNGした投稿者も表示'})),
+          h('div', {class:'nrn-ol-warnset'}, showListed, h('label', {for:'nrn-ol-listed', text:'IDでNGした投稿者も表示'}))),
           h('div', {class:'nrn-ol-tools'}, progress), list,
           h('div', {class:'nrn-ui-sheet-foot'}, h('span', {text:'「必ず表示」にした投稿者の動画は、NGに当たっても隠しません'}), closeButton))
 
@@ -13732,7 +13867,9 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
           row.ignore = h('button', {type:'button', class:'nrn-ui-link'})
           row.ng = h('button', {type:'button', class:'nrn-ui-link'})
           row.note = h('span', {class:'nrn-ol-confirmed'})
-          row.titles = h('div', {class:'nrn-ol-titles'})
+          row.titles = h('div', {class:'nrn-ol-videos'})
+          row.more = h('small')
+          row.drawn = ''
           const press = (target, run) => target.addEventListener('click', async () => {
             target.disabled = true
             try { await run() } finally { target.disabled = false; markRow(row) }
@@ -13771,8 +13908,8 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
             } finally { button.disabled = false; row.show() }
           })
           row.elem = h('div', {class:'nrn-ol-row'}, row.image,
-            h('div', null, row.link, row.note, row.summary, row.titles),
-            row.followers, h('div', {class:'nrn-ol-actions'}, button, row.ignore, row.ng))
+            h('div', null, row.link, row.followers, row.note, row.summary),
+            row.titles, h('div', {class:'nrn-ol-actions'}, button, row.ignore, row.ng, row.more))
           byKey.set(row.key, row)
           list.append(row.elem)
           showIcon(row)
@@ -13784,9 +13921,13 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
           const reasons = [...row.reasons]
           row.summary.title = reasons.join('、')
           row.summary.textContent = row.videos.length + '本を非表示・' + reasons.slice(0, 2).join('、') + (reasons.length > 2 ? ' ほか' : '')
-          // 似た動画が並んでいれば荒らしと気づけるように、題名は3本まで出す
-          row.titles.replaceChildren(...row.videos.slice(0, 3).map(v => h('small', {title:v.title},
-            h('a', {href:'https://www.nicovideo.jp/watch/' + v.id, target:'_blank', rel:'noopener noreferrer', text:v.title}))))
+          const top = topVideos(row.videos)
+          row.more.textContent = row.videos.length > top.length ? 'ほか' + (row.videos.length - top.length) + '本' : ''
+          // 中身が同じなら作り直さない（画像がちらつかないように）
+          const drawn = JSON.stringify(top)
+          if (drawn === row.drawn) return
+          row.drawn = drawn
+          row.titles.replaceChildren(...top.map(v => videoCard(doc, v)))
         }
         // 一度出した行は、「必ず表示」にしてNGでなくなっても残す
         function refresh() {
@@ -13796,8 +13937,12 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
             let row = byKey.get(data.key)
             if (!row) row = create(data)
             else {
-              const seen = new Set(row.videos.map(v => v.id))
-              row.videos.push(...data.videos.filter(v => !seen.has(v.id)))
+              const seen = new Map(row.videos.map(v => [v.id, v]))
+              for (const video of data.videos) {
+                const old = seen.get(video.id)
+                if (old) fill(old, video)
+                else row.videos.push(video)
+              }
               for (const r of data.reasons) row.reasons.add(r)
             }
             summarize(row)
@@ -13821,7 +13966,7 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
         ready.then(() => { loaded = true; for (const row of byKey.values()) want(row); status(); autoSort() })
       })
     }
-    return {open, collect, watch, attach, _reset:() => { cache.clear(); blockedUntil = 0 }}
+    return {open, openVideos, collect, watch, attach, _reset:() => { cache.clear(); blockedUntil = 0 }}
   })()
   // ────────────────────────────────────────────────────────────
   // 【ファイル】src/ui/header-menu.js
@@ -13854,7 +13999,6 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
 .nrn-hm-row { display:flex; align-items:center; gap:8px; min-height:30px; padding:0 14px 0 20px; font-size:13px; }
 .nrn-hm-row > span:first-child { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .nrn-hm-row small { color:var(--nrn-ui-sub); font-size:12px; }
-.nrn-hm-row.active { background:var(--nrn-ui-accent-soft); }
 .nrn-hm-select { font:inherit; font-size:13px; border:1px solid var(--nrn-ui-line); border-radius:6px; background:var(--nrn-ui-bg); color:var(--nrn-ui-text); padding:2px 4px; }
 `
     function create(page, model) {
@@ -13892,15 +14036,17 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
           h('b', {text: off ? 'NGを使っていません' : counts.total + '件を隠しています'})))
         box.append(h('div', {class:'nrn-hm-cols'}, left, right))
         left.append(UiKit.switchRow(doc, '隠した動画をすべて表示', null, config.ngMovieVisible.value, v => { config.ngMovieVisible.value = v }))
-        const peek = config.ngPeekReason.value
         const reasons = NgActions.breakdown(onPageMovies()).slice(0, 6)
         for (const r of reasons) {
-          const active = peek === r.key
-          const b = h('button', {type:'button', class:'nrn-ui-link', text: active ? '戻す' : 'この分だけ見る'})
-          b.addEventListener('click', () => { config.ngPeekReason.value = active ? null : r.key; refresh() })
-          left.append(h('div', {class:'nrn-hm-row' + (active ? ' active' : '')}, h('span', {text:r.label}), h('b', {text:String(r.count)}), b))
+          const b = h('button', {type:'button', class:'nrn-ui-link', text:'この分だけ見る'})
+          b.addEventListener('click', () => { close(); NgOwnerList.openVideos(page, model, r) })
+          left.append(h('div', {class:'nrn-hm-row'}, h('span', {text:r.label}), h('b', {text:String(r.count)}), b))
         }
-        if (counts.excluded) left.append(h('div', {class:'nrn-hm-row', title:'「隠した動画をすべて表示」で見られます'}, h('span', {text:'補充のときに読み込む前に除外'}), h('b', {text:String(counts.excluded)})))
+        if (counts.excluded) {
+          const b = h('button', {type:'button', class:'nrn-ui-link', text:'見る'})
+          b.addEventListener('click', () => { close(); NgOwnerList.openVideos(page, model, {key:null, label:'補充のときに読み込む前に除外'}) })
+          left.append(h('div', {class:'nrn-hm-row'}, h('span', {text:'補充のときに読み込む前に除外'}), h('b', {text:String(counts.excluded)}), b))
+        }
         const carried = typeof page._autoFillShownBefore === 'function' ? page._autoFillShownBefore() : 0
         if (carried) left.append(h('div', {class:'nrn-hm-row'}, h('span', {text:'前のページで表示済みのため省略'}), h('b', {text:String(carried)})))
         if (warning) {
@@ -13966,7 +14112,6 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
         dispose() {
           close(); elem.remove(); offAction(); doc.removeEventListener('keydown', onKey)
           for (const [k, fn] of listeners) config[k].off('changed', fn)
-          if (config.ngPeekReason.value) config.ngPeekReason.value = null
         }
       }
     }

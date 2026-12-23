@@ -9,7 +9,7 @@ const {chromium} = require(process.env.NRN_PLAYWRIGHT || 'playwright');
 await build();
 const source = await readFile(output, 'utf8');
 const videos = {sm1:['11', '投稿者A'], sm2:['22', '投稿者B'], sm3:['11', '投稿者A'], sm4:['33', '投稿者C']};
-const card = id => `<div data-decoration-video-id="${id}" data-anchor-area="main"><a data-anchor-area="main" href="/watch/${id}">NG対象の動画 ${id}</a></div>`;
+const card = id => `<div data-decoration-video-id="${id}" data-anchor-area="main"><a data-anchor-area="main" href="/watch/${id}">NG対象の動画 ${id}</a><p class="ff_metaNumber"><span>9.8万</span></p></div>`;
 const xml = id => `<nicovideo_thumb_response status="ok"><thumb><video_id>${id}</video_id><title>NG対象の動画 ${id}</title><description>d</description><view_counter>1</view_counter><comment_num>1</comment_num><mylist_counter>1</mylist_counter><length>1:00</length><user_id>${videos[id][0]}</user_id><user_nickname>${videos[id][1]}</user_nickname><tags><tag>A</tag></tags></thumb></nicovideo_thumb_response>`;
 const followers = {11:5, 22:12345};   // 33 は退会（404）
 const browser = await chromium.launch({headless:true, executablePath:process.env.NRN_BROWSER});
@@ -62,6 +62,9 @@ try {
   const rows = await page.locator('.nrn-ol-row').allTextContents();
   assert.match(rows[1], /2本を非表示・タイトル「NG対象」/);
   assert.match(rows[2], /退会など/);
+  // 隠した動画は投稿者ごとに3本まで、手元の数字つきで出る
+  assert.equal(await page.locator('.nrn-ol-row').nth(1).locator('.nrn-ol-video').count(), 2);
+  assert.equal(await page.locator('.nrn-ol-row').nth(1).locator('.nrn-ol-stats [title="再生"]').first().textContent(), '98,000');
   if (process.env.NRN_SHOT) await page.screenshot({path:process.env.NRN_SHOT});
   await page.getByRole('button', {name:'投稿者Aを必ず表示'}).click();
   await page.waitForFunction(() => !document.querySelector('[data-decoration-video-id="sm1"]').classList.contains('nrn-hide')
