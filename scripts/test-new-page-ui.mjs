@@ -54,6 +54,14 @@ await page.addScriptTag({content:source});
 await page.waitForTimeout(4000);
 
 const M=f=>page.evaluate(f);
+// 161.29: 落ち着いた画面では、カードの1行情報を描き直し続けない（入力が重くなる原因だった）。
+// この合成画面はサイトのCSSが無いので、投稿者の行と同じ箱に置けないカードになる。
+const redraws=await page.evaluate(async()=>{const cfg=window.__m.config,mode=cfg.cardInfoMode.value;cfg.cardInfoMode.value='tags';await new Promise(r=>setTimeout(r,500));let n=0;const mo=new MutationObserver(l=>{for(const m of l)if(m.target.closest?.('.nrn-cb-info'))n++});
+ mo.observe(document.body,{subtree:true,childList:true});await new Promise(r=>setTimeout(r,500));mo.disconnect();const info=document.querySelectorAll('.nrn-cb-info').length;cfg.cardInfoMode.value=mode;return {n,info}});
+await page.waitForTimeout(300);
+assert.ok(redraws.info>0,'cards have the info line');
+assert.equal(redraws.n,0,'the info line is not redrawn while nothing changes');
+
 // 設定バーは出ない。ヘッダーのボタンに件数。
 assert.equal(await page.locator('#nrn-config-bar').count(),0,'settings bar is not shown');
 const label=(await page.locator('#nrn-header-ng-menu').textContent()).replace(/\s+/g,'');
@@ -159,6 +167,8 @@ assert.ok(!status.includes('\n'),'status is one line: '+status);
 await page.locator('#nrn-header-ng-menu').click();
 await page.locator('.nrn-ui-menuitem',{hasText:'設定を開く'}).click();
 const f=page.frameLocator('iframe').last();
+await f.locator('.header').waitFor();
+assert.deepEqual(await page.evaluate(()=>{const i=[...document.querySelectorAll('iframe')].pop();return [i.previousElementSibling.style.backdropFilter,getComputedStyle(i.contentDocument.querySelector('.header')).backdropFilter]}),['','none'],'the settings window does not blur the page (slow on a real page)');
 await f.locator('.homeStat').first().waitFor();
 assert.equal(await f.locator('.homeStat').count(),4);
 await f.locator('.tabButton[data-tab=screens]').click();

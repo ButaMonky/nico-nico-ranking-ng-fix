@@ -591,7 +591,6 @@
     display:flex; align-items:center; justify-content:space-between; gap:16px;
     padding:16px 20px;
     background:color-mix(in srgb, var(--panel) 92%, transparent);
-    backdrop-filter: blur(12px);
     border-bottom:1px solid var(--line);
   }
   .title { font-size:18px; font-weight:700; }
