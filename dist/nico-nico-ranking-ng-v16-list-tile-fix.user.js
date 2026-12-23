@@ -6,7 +6,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.31
+// @version      161.32
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -210,7 +210,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.31'
+  var NRN_VERSION = '161.32'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -16938,7 +16938,7 @@ var CardActions = (function () {
     // Short-lived successful metadata only; NG decisions always use current settings.
     var recentDetails = new Map()
     // 161.12: 次のページ用に先読みした詳細。読んでいる間に消えないよう長めに持つ。
-    var prefetchedDetails = new Map(), prefetchedTtl = 10 * 60 * 1000
+    var prefetchedDetails = new Map(), prefetchedTtl = 30 * 60 * 1000
     var createThumbInfoRequester = function(movies, movieViewModes, diagnostics) {
       var disposed = false, scheduled = false
       var watched = new Set()
@@ -17024,12 +17024,12 @@ var CardActions = (function () {
             inspecting.delete(videoId)
           }
           prefetcher = new ThumbInfo(gmXmlHttpRequest(),
-              Math.min(3, Number(movies.config.thumbInfoConcurrency.value) || 3))
+              Math.min(12, Number(movies.config.thumbInfoConcurrency.value) || 3))
             .on('completed', function(info) {
               var now = Date.now()
               info = {...info,fetchedAt:now}
               prefetchedDetails.set(info.id, {info:info, at:now})
-              while (prefetchedDetails.size > 512) prefetchedDetails.delete(prefetchedDetails.keys().next().value)
+              while (prefetchedDetails.size > 1024) prefetchedDetails.delete(prefetchedDetails.keys().next().value)
               settle(info.id, info)
             })
             .on('errorOccurred', function(result) { settle(result.id, result) })
@@ -19767,16 +19767,18 @@ var CardActions = (function () {
         return inserted
       }
 
-      // 161.12: 取得した検索ページは同じ文書の間（SPA移動中）5分だけ使い回す。
+      // 161.12: 取得した検索ページは同じ文書の間（SPA移動中）使い回す。
+      // 161.32: 次のページを一瞬で出せるよう、読んでいる間は切れない30分にする。
       var pageCache = (typeof window !== 'undefined' && (window.__nrnPageCache || (window.__nrnPageCache = new Map()))) || new Map()
+      var pageCacheTtl = 30 * 60 * 1000, pageCacheMax = 128
       var fetchPageCached = async function(pageNumber, options) {
         var key = PagerJourney.searchKey(sourceHref) + '#' + pageNumber
         var copy = function(result) { return {...result, items:result.items.map(function(item) { return {...item} })} }
         var entry = pageCache.get(key)
-        if (!entry || Date.now() - entry.at > 5 * 60 * 1000) {
+        if (!entry || Date.now() - entry.at > pageCacheTtl) {
           entry = {at:Date.now(), promise:page.fetchPageItems(pageNumber, options)}
           pageCache.delete(key); pageCache.set(key, entry)
-          while (pageCache.size > 48) pageCache.delete(pageCache.keys().next().value)
+          while (pageCache.size > pageCacheMax) pageCache.delete(pageCache.keys().next().value)
           var forget = function() { if (pageCache.get(key) === entry) pageCache.delete(key) }
           entry.promise.then(function(result) { if (!result?.items?.length) forget() }, forget)
         }
@@ -19919,7 +19921,9 @@ var CardActions = (function () {
             var data = checked && apiPage === from ? checked : await fetchApiPage(known.query, apiPage, signal)
             apiSitePages(data, apiPage, known.playlist).forEach(function(result) {
               var cacheKey = key + '#' + result.pageNumber
-              if (result.pageNumber >= first && result.items.length && !pageCache.has(cacheKey)) {
+              // 期限切れの分は入れ替える（残すと1ページずつ取り直してしまう）
+              if (result.pageNumber >= first && result.items.length && !pageCached(result.pageNumber)) {
+                pageCache.delete(cacheKey)
                 pageCache.set(cacheKey, {at:Date.now(), promise:Promise.resolve(result)})
               }
             })
@@ -19949,7 +19953,7 @@ var CardActions = (function () {
       }
       var pageCached = function(pageNumber) {
         var entry = pageCache.get(PagerJourney.searchKey(sourceHref) + '#' + pageNumber)
-        return Boolean(entry) && Date.now() - entry.at <= 5 * 60 * 1000
+        return Boolean(entry) && Date.now() - entry.at <= pageCacheTtl
       }
       var readAhead = function(first, signal) {
         if (!warming) warming = primePages(first, signal).catch(function() {}).then(function() { warming = null })
@@ -20011,6 +20015,23 @@ var CardActions = (function () {
         }
         var progress = function() { return Math.min(passed, targetCount()) + ' / ' + targetCount() + '件' }
         var finished = false
+        // 詳細は補充と同じ同時数で調べる
+        var parallel = Math.min(12, Math.max(1, Number(model.config.thumbInfoConcurrency?.value) || 3))
+        var unknown = [], arriving = []
+        var judge = async function(flush) {
+          // ページをまたいで同時数の分を集めてから調べる。足りない件数が少なければその分でよい
+          while (unknown.length && passed < targetCount() && !broken()
+              && (flush || unknown.length >= Math.min(parallel, targetCount() - passed))) {
+            if (!model.config.useGetThumbInfo.value) { passed += unknown.splice(0).length; break }
+            var batch = unknown.splice(0, Math.min(parallel, targetCount() - passed))
+            var verdicts = await Promise.all(batch.map(function(item) { return model.judgeUnseen(item) }))
+            if (stopped()) return
+            judged += batch.length
+            passed += verdicts.filter(function(ng) { return ng === false }).length
+            verdicts.forEach(function(ng) { failures = ng === null ? failures + 1 : 0 })
+            showPrefetch('次ページを調べ中 ' + progress(), true)
+          }
+        }
         try {
           showPrefetch('次ページを調べ中 ' + progress(), true)
           for (var n = next; n < next + maxPages && passed < targetCount() && !broken(); n++) {
@@ -20024,9 +20045,14 @@ var CardActions = (function () {
             var result = await fetchPageCached(n, {scope:'PREFETCH', signal:runLifetime.signal, requestId:'PREFETCH-p' + n})
             if (stopped()) return
             if (!result?.items?.length) { reason = '最終ページ'; break }
+            // 次のページに最初から並ぶカードは、NGでも表示の前に詳細を使うので全部取っておく
+            if (n === next && typeof model.requestThumbInfo?.inspectDetail === 'function') {
+              arriving = result.items.filter(function(item) { return item?.id })
+                .map(function(item) { return model.requestThumbInfo.inspectDetail(item.id) })
+            }
             await loadBulkTags(result.items)
             if (stopped()) return
-            var unknown = [], fresh = 0
+            var fresh = 0
             result.items.forEach(function(item) {
               if (!item?.id || seen.has(item.id)) return
               seen.add(item.id)
@@ -20035,19 +20061,13 @@ var CardActions = (function () {
               else unknown.push(item)
             })
             emptyPages = fresh ? 0 : emptyPages + 1
-            // 詳細は必要な分だけ、数件ずつ
-            while (unknown.length && passed < targetCount() && !broken()) {
-              if (!model.config.useGetThumbInfo.value) { passed += unknown.length; break }
-              var batch = unknown.splice(0, Math.min(6, targetCount() - passed))
-              var verdicts = await Promise.all(batch.map(function(item) { return model.judgeUnseen(item) }))
-              if (stopped()) return
-              judged += batch.length
-              passed += verdicts.filter(function(ng) { return ng === false }).length
-              verdicts.forEach(function(ng) { failures = ng === null ? failures + 1 : 0 })
-              showPrefetch('次ページを調べ中 ' + progress(), true)
-            }
+            await judge(false)
+            if (stopped()) return
             if (result.hasNextPage === false) { reason = '最終ページ'; break }
           }
+          await judge(true)
+          await Promise.all(arriving)
+          if (stopped()) return
           finished = true
           showPrefetch(passed >= targetCount() ? '次ページの準備OK ' + progress()
             : broken() ? '次ページの調査を中断 ' + progress()

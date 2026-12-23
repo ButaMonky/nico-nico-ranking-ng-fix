@@ -74,6 +74,7 @@ try{
  assert.deepEqual(await page.evaluate(visible),['sm13',...ids(16,26)],'page 2 continues after page 1');
  const after=await page.evaluate(()=>({pages:[...wire.pages],details:[...wire.details]}));
  assert.ok(!after.pages.includes(2)&&!after.pages.includes(3),'page 2 uses the results already loaded: '+after.pages);
+ assert.deepEqual(after.details.filter(id=>ids(9,16).includes(id)),[],'cards native to page 2, NG ones included, were loaded ahead');
  assert.deepEqual(after.details.filter(id=>ids(13,26).includes(id)),[],'page 2 details were already loaded, and remembered NG videos need none');
  assert.deepEqual(errors,[]);
  console.log('Prefetch PASS: next page results and details are loaded ahead once; synthetic only.');
