@@ -1,8 +1,7 @@
   // ────────────────────────────────────────────────────────────
   // 【ファイル】src/ui/header-menu.js
   // 【役割】ヘッダー（検索欄の右）の「NG ○件 ▾」ボタンとそのメニュー。
-  //         隠した動画の表示、ルールごとの件数と「この分だけ見る」、最近追加したNGの取り消し、
-  //         この検索での一時停止、自動で補充、カードの情報、設定を開く。
+  //         隠した動画の表示、ルールごとの件数と「この分だけ見る」、この検索での一時停止、自動で補充、カードの情報、設定を開く。
   //         以前の設定バー（閲覧済み・投稿者の種類・NG動画を表示・全て開く/閉じる・設定）の代わり。
   // 【定義する名前】HeaderMenu
   // 【注意】中身の操作は NgActions / ScreenScope、部品は UiKit。ここは並べ方だけ。
@@ -79,19 +78,6 @@
         if (counts.total && typeof NgOwnerList !== 'undefined') {
           box.append(UiKit.menuItem(doc, 'user', 'NGされた投稿者を見る', () => { close(); NgOwnerList.open(page, model) }, 'フォロワー数つき'))
         }
-        const recent = NgActions.recent(config).slice(0, 5)
-        if (recent.length) {
-          box.append(h('div', {class:'nrn-ui-sep'}), h('div', {class:'nrn-ui-caption', text:'最近追加したNG'}))
-          for (const entry of recent) {
-            const b = h('button', {type:'button', class:'nrn-ui-link', text:'取り消す'})
-            b.addEventListener('click', async () => {
-              await NgActions.undo(config, entry)
-              UiKit.toast(doc, NgActions.describe(entry) + 'のNGを取り消しました', [], 5000)
-              refresh()
-            })
-            box.append(h('div', {class:'nrn-hm-row'}, h('span', {text:NgActions.describe(entry)}), h('small', {text:ago(entry.at)}), b))
-          }
-        }
         box.append(h('div', {class:'nrn-ui-sep'}))
         if (ScreenScope.searchKey()) box.append(UiKit.switchRow(doc, 'この検索ではNGを使わない', null, off && ScreenScope.disabledSearches(config).some(e => e.key === ScreenScope.searchKey()),
           v => { ScreenScope.setSearchDisabled(config, v); render(); refresh() }))
@@ -150,13 +136,6 @@
           if (config.ngPeekReason.value) config.ngPeekReason.value = null
         }
       }
-    }
-    function ago(at) {
-      const s = Math.max(0, (Date.now() - Number(at || 0)) / 1000)
-      if (s < 60) return 'いま'
-      if (s < 3600) return Math.floor(s / 60) + '分前'
-      if (s < 86400) return Math.floor(s / 3600) + '時間前'
-      return Math.floor(s / 86400) + '日前'
     }
     return {create}
   })()
