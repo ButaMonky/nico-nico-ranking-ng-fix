@@ -1125,10 +1125,12 @@
           else line = '補充完了 ' + visibleNow + '件'
           badge.dataset.nrnPill = 'true'
           line = (done ? '✓ ' : '') + line
+          if (prefetchNote) line += ' · ' + prefetchNote.text
           if (badge.textContent !== line) badge.textContent = line
           badge.title = '押すと詳しく（もう一度押すと戻ります）'
           clearTimeout(badge._nrnHideTimer)
-          if (done) badge._nrnHideTimer = setTimeout(function() { if (!badge._nrnExpanded) badge.hidden = true }, 5000)
+          // 次ページを調べている間は消さない
+          if (done && !prefetchNote?.running) badge._nrnHideTimer = setTimeout(function() { if (!badge._nrnExpanded) badge.hidden = true }, 5000)
           else badge.hidden = false
           return
         }
@@ -1170,6 +1172,7 @@
                 ? '（' + developerSuiteStep + '/' + developerSuiteTotalSteps + ' ' + developerSuiteStatus + '）'
                 : '（' + developerSuiteStatus + '）')
             : '開発者モード：OFF',
+          prefetchNote ? prefetchNote.text : '',
           adPending ? 'ニコニコ広告：' + adPending + '件取得中' : 'ニコニコ広告：待機なし',
           '経過時間：' + elapsedText(elapsed),
           lastTiming ? '直近処理：' + elapsedText(lastTiming.totalMs) : '',
