@@ -99,6 +99,11 @@
               }
               return result
             }
+            model.trackUnseen = function(movie) {
+              const disposers = [ZenzaShare.track(movie, config)]
+              if (verdictCache.enabled()) disposers.push(NgVerdictCache.track(movie, config, document))
+              return () => disposers.forEach(dispose => dispose?.())
+            }
             page._diagnostics = model.diagnostics
             page._ownerNames = model.ownerNames
             page._cardActions = CardActions.create(page,config)

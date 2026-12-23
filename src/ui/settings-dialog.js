@@ -149,6 +149,7 @@
       // The rule editor owns this checkbox; edits remain drafts until Apply.
       initCheckbox(config, doc, 'autoFillEnabled')
       initCheckbox(config, doc, 'autoFillPrefetch')
+      initNumberInput(config, doc, 'autoFillPrefetchMaxPages', 0)
       initCheckbox(config, doc, 'autoFillBulkSkip')
       initNumberInput(config, doc, 'autoFillTargetCount', 1)
       initNumberInput(config, doc, 'autoFillMaxExtraPages', 0)
@@ -937,6 +938,7 @@
         <div class=sectionBody>
           <div class=row><label><input type=checkbox id=autoFillEnabled>自動で補充する（NGで減った分を次のページから補う）</label></div>
           <div class=row><label><input type=checkbox id=autoFillPrefetch>次のページの分も先に読み込んでおく</label></div>
+          <div class=row><label>次ページの先読みの打ち切り <input type=number id=autoFillPrefetchMaxPages min=0> ページ</label><small>0=打ち切らない</small></div>
           <div class=row><label><input type=checkbox id=autoFillBulkSkip>NGが多い検索を速くする（まとめて先に読み、まとめて除外）</label></div>
           <div class=grid2>
             <div class=row><label>通常の動画がこの数になるまで補充 <input type=number id=autoFillTargetCount min=1> 件</label></div>
@@ -1134,7 +1136,7 @@
   var help = {
     autoFillEnabled: 'NGで減った分を、次のページから自動で補います。OFFでは現在のページだけをNG判定します。',
     autoFillBulkSkip: '補充で足りない分を見積もり、本家と同じ検索APIで1回96件ずつ（使えない検索では検索ページを最大4つ同時に）読み、NGタグとNG投稿者の動画は100件ずつの問い合わせで先に除外します。タグは検索用の索引（1日1回ほど更新）を使うため、タグを直した直後の動画は隠れることがあります。「NG動画を表示」で確かめられます。',
-    autoFillPrefetch: '今のページの補充が終わったら、次の1ページ分の検索結果と動画詳細を先に読み込みます。次のページがすぐ揃います。通信はその分増えます。自動で補充がONで、ページ移動の高速化が使える画面だけで働きます。',
+    autoFillPrefetch: '今のページの補充が終わったら、次のページで目標の件数がNGでない動画で埋まるまで先に調べます。見つけたNGは記憶し、今のページのNG件数には入れません。通信はその分増えます。NGが非常に多い検索で通信を抑えたいときは、打ち切りのページ数を決めてください。自動で補充がONの検索・タグの画面だけで働きます。',
     autoFillTargetCount: '自動継ぎ足しで補充する目標です。NGではない動画がこの数になるまで次のページから追加します。表示する数を決める設定ではありません：ページ本来の動画は数に関係なく全部表示し、「NG動画を表示」のときもNG動画は数えません。ランキングでは使いません。',
     autoFillMaxExtraPages: '1回の検索で追加取得してよい上限です。少なくすると通信量を抑えられます。0は制限なしなので、NGが多い検索では取得が長く続くことがあります。',
     autoFillInfoMode: '従来方式はニコニコのページ順を使います。API方式はまとめて候補を取得しますが、検索条件や並び順を再現できない場合は従来方式に戻ります。「同じ投稿者の動画数」を使う場合も従来方式です。変更は次の検索移動または再読み込みから反映します。',

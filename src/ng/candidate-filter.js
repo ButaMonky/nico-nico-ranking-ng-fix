@@ -31,6 +31,8 @@
     // 161.21: 読み込む前に外した候補はカードにならず NG記憶にも残らないので、必要な側へ知らせる
     let rejectedListener = null
     const onRejected = fn => { rejectedListener = fn }
+    // 次ページの先読みで見つけたNG。候補には積まず、記憶する側にだけ知らせる。
+    const noteRejected = item => { rejectedListener?.(item) }
     // 検索データだけで当たる組み合わせルール（当たらなければ空）
     function ruleMatches(item, config) {
       if (!config?.advancedNgRulesEnabled?.value || typeof item?.title !== 'string') return []
@@ -94,5 +96,5 @@
         clear:()=>parked.clear(),
         snapshot:()=>({retained:parked.size,rejectedTotal,releasedTotal,capacityFallback,limit})}
     }
-    return {reason,create,onRejected,ruleMatches}
+    return {reason,create,onRejected,noteRejected,ruleMatches}
   })()

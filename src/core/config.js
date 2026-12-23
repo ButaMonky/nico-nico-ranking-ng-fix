@@ -146,6 +146,7 @@
       this.advancedNgRulesJson = store('advancedNgRulesJson', '[]');
       this.autoFillEnabled = store('autoFillEnabled', false);
       this.autoFillPrefetch = store('autoFillPrefetch', true);
+      this.autoFillPrefetchMaxPages = store('autoFillPrefetchMaxPages', 0); // 0=打ち切らない
       this.autoFillBulkSkip = store('autoFillBulkSkip', true);
       this.autoFillTargetCount = store('autoFillTargetCount', 36);
       this.autoFillMaxExtraPages = store('autoFillMaxExtraPages', 5);
@@ -254,6 +255,7 @@
         this.advancedNgRulesJson.sync(),
         this.autoFillEnabled.sync(),
         this.autoFillPrefetch.sync(),
+        this.autoFillPrefetchMaxPages.sync(),
         this.autoFillBulkSkip.sync(),
         this.autoFillTargetCount.sync(),
         this.autoFillMaxExtraPages.sync(),

@@ -447,39 +447,65 @@
         await loadBulkTags(ready.flatMap(function(r) { return r?.items || [] }))
       }
 
-      // 次の1ページ分（そのページと、補充で借りる先）を先に読み込んでおく。
+      // 161.30: 今のページが終わったら、次のページで目標の件数がNGでない動画で埋まるまで先に調べる。
+      // 見つけたNGは記憶するだけで、今のページのNG件数には入れない。
       var prefetchStarted = false
       var prefetchNextPage = async function(completed) {
         if (prefetchStarted || page._disposed || useSnapshot || !autoFillActive()) return
-        if (!model.config.autoFillPrefetch?.value || !model.config.spaNavigationFix.value) return
+        if (!model.config.autoFillPrefetch?.value || typeof model.judgeUnseen !== 'function') return
         prefetchStarted = true
         var next = currentPageNumber() + 1
         if (model.config.autoFillPagerMode.value === 'compactSkip') while (completed.has(next)) next++
         // What this page shows will be omitted there, so it does not count.
-        var shown = new Set([...shownBefore.ids, ...uniqueVisibleRoots(connectedOriginalRoots().concat(connectedInjectedRoots())).map(function(r) { return r.movieId })])
-        var eligible = originalMovieIds.size || 1
-        var rate = Math.max(0.25, Math.min(1, visibleOriginalCount() / eligible || 1))
-        var wanted = Math.ceil(targetCount() / rate)
-        var ids = []
-        var limit = Number(model.config.autoFillMaxExtraPages.value) || 0
-        var pages = limit > 0 ? Math.min(3, limit + 1) : 3
+        var seen = new Set([...shownBefore.ids, ...uniqueVisibleRoots(connectedOriginalRoots().concat(connectedInjectedRoots())).map(function(r) { return r.movieId })])
+        // 打ち切りは利用者が決めたときだけ（初期値0は打ち切らない）
+        var maxPages = Number(model.config.autoFillPrefetchMaxPages?.value) || Infinity
+        var passed = 0, judged = 0, known = 0, failures = 0, emptyPages = 0, reason = '上限'
+        // 通信の失敗や同じ動画ばかりのページが続くときは、上限が無くても止める
+        var broken = function() { return failures >= 5 || emptyPages >= 5 }
+        var stopped = function() {
+          return page._disposed || runLifetime.signal.aborted || !autoFillActive() || !model.config.autoFillPrefetch.value
+        }
         try {
-          for (var n = next; n < next + pages && ids.length < wanted; n++) {
-            if (knownLastPage != null && n > knownLastPage) break
+          for (var n = next; n < next + maxPages && passed < targetCount() && !broken(); n++) {
+            if (stopped()) return
+            if (knownLastPage != null && n > knownLastPage) { reason = '最終ページ'; break }
+            // 1ページ目で足りなければ、まとめ読みできる検索は先の分をまとめて読む
+            if (n > next && !pageCached(n) && bulkActive() && bulk.parallel >= 2) {
+              var ahead = Math.min(12, next + maxPages - n, knownLastPage != null ? knownLastPage - n + 1 : 12)
+              if (ahead > 1) await primeFromApi(n, ahead, runLifetime.signal)
+            }
             var result = await fetchPageCached(n, {scope:'PREFETCH', signal:runLifetime.signal, requestId:'PREFETCH-p' + n})
-            if (page._disposed) return
-            if (!result?.items?.length) break
+            if (stopped()) return
+            if (!result?.items?.length) { reason = '最終ページ'; break }
             await loadBulkTags(result.items)
-            if (page._disposed) return
+            if (stopped()) return
+            var unknown = [], fresh = 0
             result.items.forEach(function(item) {
-              if (!shown.has(item.id) && !CandidateFilter.reason(item, model.config) && !bulkNgReason(item)) { shown.add(item.id); ids.push(item.id) }
+              if (!item?.id || seen.has(item.id)) return
+              seen.add(item.id)
+              fresh++
+              if (CandidateFilter.reason(item, model.config) || bulkNgReason(item)) { known++; CandidateFilter.noteRejected(item) }
+              else unknown.push(item)
             })
-            model.requestThumbInfo.prefetchDetails?.(ids.slice(0, 96))
-            if (result.hasNextPage === false) break
+            emptyPages = fresh ? 0 : emptyPages + 1
+            // 詳細は必要な分だけ、数件ずつ
+            while (unknown.length && passed < targetCount() && !broken()) {
+              if (!model.config.useGetThumbInfo.value) { passed += unknown.length; break }
+              var batch = unknown.splice(0, Math.min(6, targetCount() - passed))
+              var verdicts = await Promise.all(batch.map(function(item) { return model.judgeUnseen(item) }))
+              if (stopped()) return
+              judged += batch.length
+              passed += verdicts.filter(function(ng) { return ng === false }).length
+              verdicts.forEach(function(ng) { failures = ng === null ? failures + 1 : 0 })
+            }
+            if (result.hasNextPage === false) { reason = '最終ページ'; break }
           }
+          console.log(LOG, '次ページの先読み:', {from:next, passed:passed, target:targetCount(), detailChecked:judged,
+            skippedWithoutDetail:known, stop:passed >= targetCount() ? '目標件数' : broken() ? '通信の失敗または新しい動画なしが続いた' : reason})
         } catch (e) {
           // Only a head start: the next page fetches normally if this fails.
-          console.warn(LOG, '先読みに失敗:', e)
+          if (e?.name !== 'AbortError') console.warn(LOG, '先読みに失敗:', e)
         }
       }
 

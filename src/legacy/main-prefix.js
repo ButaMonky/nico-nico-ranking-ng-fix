@@ -150,23 +150,35 @@
         thumbInfo.request(pendingIds, prefer)
         request.ownerNames?.request(allIds.map(id => movies.get(id)))
       }
-      var prefetcher = null
-      // Raw answers only: no Movie, card or NG decision is made for these.
-      request.prefetchDetails = function(ids) {
-        if (disposed || !movies.config.useGetThumbInfo.value) return
-        var wanted = ids.filter(function(id) {
-          return !movies.get(id)?.thumbInfoDone && !prefetchedDetails.has(id)
-        })
-        if (!wanted.length) return
-        if (!prefetcher) prefetcher = new ThumbInfo(gmXmlHttpRequest(),
-            Math.min(3, Number(movies.config.thumbInfoConcurrency.value) || 3))
-          .on('completed', function(info) {
-            var now = Date.now()
-            prefetchedDetails.set(info.id, {info:{...info,fetchedAt:now}, at:now})
-            while (prefetchedDetails.size > 512) prefetchedDetails.delete(prefetchedDetails.keys().next().value)
-          })
-          .on('errorOccurred', function() {})
-        prefetcher.request(wanted)
+      var prefetcher = null, inspecting = new Map()
+      // 次のページを調べる用。カードは作らず、生の応答を返す（失敗は {error}、中止は null）。
+      request.inspectDetail = function(id) {
+        if (disposed || !movies.config.useGetThumbInfo.value) return Promise.resolve(null)
+        var cached = recentDetails.get(id) || prefetchedDetails.get(id)
+        if (cached && cached.at <= Date.now() && Date.now() - cached.at <= 120000) return Promise.resolve(cached.info)
+        if (inspecting.has(id)) return inspecting.get(id).promise
+        if (!prefetcher) {
+          var settle = function(videoId, result) {
+            prefetcher.forget(videoId)
+            inspecting.get(videoId)?.resolve(result)
+            inspecting.delete(videoId)
+          }
+          prefetcher = new ThumbInfo(gmXmlHttpRequest(),
+              Math.min(3, Number(movies.config.thumbInfoConcurrency.value) || 3))
+            .on('completed', function(info) {
+              var now = Date.now()
+              info = {...info,fetchedAt:now}
+              prefetchedDetails.set(info.id, {info:info, at:now})
+              while (prefetchedDetails.size > 512) prefetchedDetails.delete(prefetchedDetails.keys().next().value)
+              settle(info.id, info)
+            })
+            .on('errorOccurred', function(result) { settle(result.id, result) })
+        }
+        var entry = {}
+        entry.promise = new Promise(function(resolve) { entry.resolve = resolve })
+        inspecting.set(id, entry)
+        prefetcher.request([id])
+        return entry.promise
       }
       // 補充の候補が見つかった時点で詳細を取り始める（次の一覧を待たない）
       request.fetchAhead = function(ids) {
@@ -181,6 +193,8 @@
       request.dispose = function() {
         disposed = true
         prefetcher?.dispose()
+        for (var waiting of inspecting.values()) waiting.resolve(null)
+        inspecting.clear()
         thumbInfo.dispose()
         request.accountStatus?.dispose()
         request.ownerNames?.dispose()
@@ -210,7 +224,30 @@
         {snapshot:SnapshotOwnerSource.create(movies,options => gmXmlHttpRequest()(options),diagnostics)})
       // 削除アカウントの確認は、詳細の反映時（ThumbInfoListener）から呼ばれる。
       movies.accountStatus = requestThumbInfo.accountStatus = AccountStatus.create(movies,ownerNames,diagnostics)
+      // 161.30: 次のページの動画を、カードを作らず今のページの件数にも入れずに判定する
+      var unseen = null
       return {
+        async judgeUnseen(item) {
+          const info = await requestThumbInfo.inspectDetail(item.id)
+          // 通信の失敗は判定できなかった扱い（削除済みなどの応答は判定に使う）
+          if (!info || ['ERROR','TIMEOUT','HTTP_STATUS'].includes(info.error?.type)) return null
+          if (!unseen) {
+            const list = new Movies(config)
+            unseen = {list, search:ThumbInfoListener.forSearch(list), completed:ThumbInfoListener.forCompleted(list),
+              failed:ThumbInfoListener.forErrorOccurred(list)}
+          }
+          unseen.list.setIfAbsent([new Movie(item.id, item.title)])
+          const movie = unseen.list.get(item.id)
+          unseen.search(item.id, OwnerEvidence.normalize(item.__nrnSearchItem?.owner) || OwnerEvidence.normalize(item.owner))
+          movie.observeSearchFields(SearchItemAdapter.valuesById([item.__nrnSearchItem]).get(item.id) || {}, 'search')
+          if (item.__nrnPageContributorCount > 0) movie.setPageContributorCount(item.__nrnPageContributorCount)
+          // NGと決まった動画は、表示した時と同じように記憶される
+          const untrack = this.trackUnseen?.(movie)
+          if (info.error && info.error.type !== 'NO_ERROR') unseen.failed(info)
+          else unseen.completed(info)
+          untrack?.()
+          return Boolean(movie.ng)
+        },
         ownerNames,
         diagnostics,
         config,

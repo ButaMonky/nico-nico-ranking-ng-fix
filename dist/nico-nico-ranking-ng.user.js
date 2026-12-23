@@ -6,7 +6,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.27
+// @version      161.30
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -210,7 +210,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.27'
+  var NRN_VERSION = '161.30'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -765,6 +765,7 @@
       this.advancedNgRulesJson = store('advancedNgRulesJson', '[]');
       this.autoFillEnabled = store('autoFillEnabled', false);
       this.autoFillPrefetch = store('autoFillPrefetch', true);
+      this.autoFillPrefetchMaxPages = store('autoFillPrefetchMaxPages', 0); // 0=打ち切らない
       this.autoFillBulkSkip = store('autoFillBulkSkip', true);
       this.autoFillTargetCount = store('autoFillTargetCount', 36);
       this.autoFillMaxExtraPages = store('autoFillMaxExtraPages', 5);
@@ -873,6 +874,7 @@
         this.advancedNgRulesJson.sync(),
         this.autoFillEnabled.sync(),
         this.autoFillPrefetch.sync(),
+        this.autoFillPrefetchMaxPages.sync(),
         this.autoFillBulkSkip.sync(),
         this.autoFillTargetCount.sync(),
         this.autoFillMaxExtraPages.sync(),
@@ -3276,6 +3278,8 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
     // 161.21: 読み込む前に外した候補はカードにならず NG記憶にも残らないので、必要な側へ知らせる
     let rejectedListener = null
     const onRejected = fn => { rejectedListener = fn }
+    // 次ページの先読みで見つけたNG。候補には積まず、記憶する側にだけ知らせる。
+    const noteRejected = item => { rejectedListener?.(item) }
     // 検索データだけで当たる組み合わせルール（当たらなければ空）
     function ruleMatches(item, config) {
       if (!config?.advancedNgRulesEnabled?.value || typeof item?.title !== 'string') return []
@@ -3339,7 +3343,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         clear:()=>parked.clear(),
         snapshot:()=>({retained:parked.size,rejectedTotal,releasedTotal,capacityFallback,limit})}
     }
-    return {reason,create,onRejected,ruleMatches}
+    return {reason,create,onRejected,noteRejected,ruleMatches}
   })()
   // ────────────────────────────────────────────────────────────
   // 【ファイル】src/ng/screen-scope.js
@@ -5546,6 +5550,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       // The rule editor owns this checkbox; edits remain drafts until Apply.
       initCheckbox(config, doc, 'autoFillEnabled')
       initCheckbox(config, doc, 'autoFillPrefetch')
+      initNumberInput(config, doc, 'autoFillPrefetchMaxPages', 0)
       initCheckbox(config, doc, 'autoFillBulkSkip')
       initNumberInput(config, doc, 'autoFillTargetCount', 1)
       initNumberInput(config, doc, 'autoFillMaxExtraPages', 0)
@@ -6334,6 +6339,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         <div class=sectionBody>
           <div class=row><label><input type=checkbox id=autoFillEnabled>自動で補充する（NGで減った分を次のページから補う）</label></div>
           <div class=row><label><input type=checkbox id=autoFillPrefetch>次のページの分も先に読み込んでおく</label></div>
+          <div class=row><label>次ページの先読みの打ち切り <input type=number id=autoFillPrefetchMaxPages min=0> ページ</label><small>0=打ち切らない</small></div>
           <div class=row><label><input type=checkbox id=autoFillBulkSkip>NGが多い検索を速くする（まとめて先に読み、まとめて除外）</label></div>
           <div class=grid2>
             <div class=row><label>通常の動画がこの数になるまで補充 <input type=number id=autoFillTargetCount min=1> 件</label></div>
@@ -6531,7 +6537,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
   var help = {
     autoFillEnabled: 'NGで減った分を、次のページから自動で補います。OFFでは現在のページだけをNG判定します。',
     autoFillBulkSkip: '補充で足りない分を見積もり、本家と同じ検索APIで1回96件ずつ（使えない検索では検索ページを最大4つ同時に）読み、NGタグとNG投稿者の動画は100件ずつの問い合わせで先に除外します。タグは検索用の索引（1日1回ほど更新）を使うため、タグを直した直後の動画は隠れることがあります。「NG動画を表示」で確かめられます。',
-    autoFillPrefetch: '今のページの補充が終わったら、次の1ページ分の検索結果と動画詳細を先に読み込みます。次のページがすぐ揃います。通信はその分増えます。自動で補充がONで、ページ移動の高速化が使える画面だけで働きます。',
+    autoFillPrefetch: '今のページの補充が終わったら、次のページで目標の件数がNGでない動画で埋まるまで先に調べます。見つけたNGは記憶し、今のページのNG件数には入れません。通信はその分増えます。NGが非常に多い検索で通信を抑えたいときは、打ち切りのページ数を決めてください。自動で補充がONの検索・タグの画面だけで働きます。',
     autoFillTargetCount: '自動継ぎ足しで補充する目標です。NGではない動画がこの数になるまで次のページから追加します。表示する数を決める設定ではありません：ページ本来の動画は数に関係なく全部表示し、「NG動画を表示」のときもNG動画は数えません。ランキングでは使いません。',
     autoFillMaxExtraPages: '1回の検索で追加取得してよい上限です。少なくすると通信量を抑えられます。0は制限なしなので、NGが多い検索では取得が長く続くことがあります。',
     autoFillInfoMode: '従来方式はニコニコのページ順を使います。API方式はまとめて候補を取得しますが、検索条件や並び順を再現できない場合は従来方式に戻ります。「同じ投稿者の動画数」を使う場合も従来方式です。変更は次の検索移動または再読み込みから反映します。',
@@ -7522,6 +7528,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         const quick = h('div', {class:'card', style:'padding:12px 16px'}, h('div', {class:'sectionTitle', text:'よく使うスイッチ'}),
           sw('NG動画を表示', '隠した動画も理由の印つきで表示します。巻き込みの確認用', config.ngMovieVisible),
           sw('自動で補充', 'NGで減った分を次のページから補います', config.autoFillEnabled),
+          sw('次のページも先に調べる', '今のページの補充が終わったら、次のページのNGを先に調べて記憶します（検索・タグ）', config.autoFillPrefetch),
           sw('NGになった動画を記憶する', '次からは詳しい情報を待たずにすぐ隠します', config.ngVerdictCacheEnabled))
         const add = h('div', {class:'card', style:'padding:12px 16px;display:grid;gap:8px'}, h('div', {class:'sectionTitle', text:'すぐ追加'}),
           h('div', {class:'row'}, h('button', {type:'button', 'data-goto':'rules', class:'primary', text:'＋ NGルールを追加'}),
@@ -16969,23 +16976,35 @@ var CardActions = (function () {
         thumbInfo.request(pendingIds, prefer)
         request.ownerNames?.request(allIds.map(id => movies.get(id)))
       }
-      var prefetcher = null
-      // Raw answers only: no Movie, card or NG decision is made for these.
-      request.prefetchDetails = function(ids) {
-        if (disposed || !movies.config.useGetThumbInfo.value) return
-        var wanted = ids.filter(function(id) {
-          return !movies.get(id)?.thumbInfoDone && !prefetchedDetails.has(id)
-        })
-        if (!wanted.length) return
-        if (!prefetcher) prefetcher = new ThumbInfo(gmXmlHttpRequest(),
-            Math.min(3, Number(movies.config.thumbInfoConcurrency.value) || 3))
-          .on('completed', function(info) {
-            var now = Date.now()
-            prefetchedDetails.set(info.id, {info:{...info,fetchedAt:now}, at:now})
-            while (prefetchedDetails.size > 512) prefetchedDetails.delete(prefetchedDetails.keys().next().value)
-          })
-          .on('errorOccurred', function() {})
-        prefetcher.request(wanted)
+      var prefetcher = null, inspecting = new Map()
+      // 次のページを調べる用。カードは作らず、生の応答を返す（失敗は {error}、中止は null）。
+      request.inspectDetail = function(id) {
+        if (disposed || !movies.config.useGetThumbInfo.value) return Promise.resolve(null)
+        var cached = recentDetails.get(id) || prefetchedDetails.get(id)
+        if (cached && cached.at <= Date.now() && Date.now() - cached.at <= 120000) return Promise.resolve(cached.info)
+        if (inspecting.has(id)) return inspecting.get(id).promise
+        if (!prefetcher) {
+          var settle = function(videoId, result) {
+            prefetcher.forget(videoId)
+            inspecting.get(videoId)?.resolve(result)
+            inspecting.delete(videoId)
+          }
+          prefetcher = new ThumbInfo(gmXmlHttpRequest(),
+              Math.min(3, Number(movies.config.thumbInfoConcurrency.value) || 3))
+            .on('completed', function(info) {
+              var now = Date.now()
+              info = {...info,fetchedAt:now}
+              prefetchedDetails.set(info.id, {info:info, at:now})
+              while (prefetchedDetails.size > 512) prefetchedDetails.delete(prefetchedDetails.keys().next().value)
+              settle(info.id, info)
+            })
+            .on('errorOccurred', function(result) { settle(result.id, result) })
+        }
+        var entry = {}
+        entry.promise = new Promise(function(resolve) { entry.resolve = resolve })
+        inspecting.set(id, entry)
+        prefetcher.request([id])
+        return entry.promise
       }
       // 補充の候補が見つかった時点で詳細を取り始める（次の一覧を待たない）
       request.fetchAhead = function(ids) {
@@ -17000,6 +17019,8 @@ var CardActions = (function () {
       request.dispose = function() {
         disposed = true
         prefetcher?.dispose()
+        for (var waiting of inspecting.values()) waiting.resolve(null)
+        inspecting.clear()
         thumbInfo.dispose()
         request.accountStatus?.dispose()
         request.ownerNames?.dispose()
@@ -17029,7 +17050,30 @@ var CardActions = (function () {
         {snapshot:SnapshotOwnerSource.create(movies,options => gmXmlHttpRequest()(options),diagnostics)})
       // 削除アカウントの確認は、詳細の反映時（ThumbInfoListener）から呼ばれる。
       movies.accountStatus = requestThumbInfo.accountStatus = AccountStatus.create(movies,ownerNames,diagnostics)
+      // 161.30: 次のページの動画を、カードを作らず今のページの件数にも入れずに判定する
+      var unseen = null
       return {
+        async judgeUnseen(item) {
+          const info = await requestThumbInfo.inspectDetail(item.id)
+          // 通信の失敗は判定できなかった扱い（削除済みなどの応答は判定に使う）
+          if (!info || ['ERROR','TIMEOUT','HTTP_STATUS'].includes(info.error?.type)) return null
+          if (!unseen) {
+            const list = new Movies(config)
+            unseen = {list, search:ThumbInfoListener.forSearch(list), completed:ThumbInfoListener.forCompleted(list),
+              failed:ThumbInfoListener.forErrorOccurred(list)}
+          }
+          unseen.list.setIfAbsent([new Movie(item.id, item.title)])
+          const movie = unseen.list.get(item.id)
+          unseen.search(item.id, OwnerEvidence.normalize(item.__nrnSearchItem?.owner) || OwnerEvidence.normalize(item.owner))
+          movie.observeSearchFields(SearchItemAdapter.valuesById([item.__nrnSearchItem]).get(item.id) || {}, 'search')
+          if (item.__nrnPageContributorCount > 0) movie.setPageContributorCount(item.__nrnPageContributorCount)
+          // NGと決まった動画は、表示した時と同じように記憶される
+          const untrack = this.trackUnseen?.(movie)
+          if (info.error && info.error.type !== 'NO_ERROR') unseen.failed(info)
+          else unseen.completed(info)
+          untrack?.()
+          return Boolean(movie.ng)
+        },
         ownerNames,
         diagnostics,
         config,
@@ -19904,39 +19948,65 @@ var CardActions = (function () {
         await loadBulkTags(ready.flatMap(function(r) { return r?.items || [] }))
       }
 
-      // 次の1ページ分（そのページと、補充で借りる先）を先に読み込んでおく。
+      // 161.30: 今のページが終わったら、次のページで目標の件数がNGでない動画で埋まるまで先に調べる。
+      // 見つけたNGは記憶するだけで、今のページのNG件数には入れない。
       var prefetchStarted = false
       var prefetchNextPage = async function(completed) {
         if (prefetchStarted || page._disposed || useSnapshot || !autoFillActive()) return
-        if (!model.config.autoFillPrefetch?.value || !model.config.spaNavigationFix.value) return
+        if (!model.config.autoFillPrefetch?.value || typeof model.judgeUnseen !== 'function') return
         prefetchStarted = true
         var next = currentPageNumber() + 1
         if (model.config.autoFillPagerMode.value === 'compactSkip') while (completed.has(next)) next++
         // What this page shows will be omitted there, so it does not count.
-        var shown = new Set([...shownBefore.ids, ...uniqueVisibleRoots(connectedOriginalRoots().concat(connectedInjectedRoots())).map(function(r) { return r.movieId })])
-        var eligible = originalMovieIds.size || 1
-        var rate = Math.max(0.25, Math.min(1, visibleOriginalCount() / eligible || 1))
-        var wanted = Math.ceil(targetCount() / rate)
-        var ids = []
-        var limit = Number(model.config.autoFillMaxExtraPages.value) || 0
-        var pages = limit > 0 ? Math.min(3, limit + 1) : 3
+        var seen = new Set([...shownBefore.ids, ...uniqueVisibleRoots(connectedOriginalRoots().concat(connectedInjectedRoots())).map(function(r) { return r.movieId })])
+        // 打ち切りは利用者が決めたときだけ（初期値0は打ち切らない）
+        var maxPages = Number(model.config.autoFillPrefetchMaxPages?.value) || Infinity
+        var passed = 0, judged = 0, known = 0, failures = 0, emptyPages = 0, reason = '上限'
+        // 通信の失敗や同じ動画ばかりのページが続くときは、上限が無くても止める
+        var broken = function() { return failures >= 5 || emptyPages >= 5 }
+        var stopped = function() {
+          return page._disposed || runLifetime.signal.aborted || !autoFillActive() || !model.config.autoFillPrefetch.value
+        }
         try {
-          for (var n = next; n < next + pages && ids.length < wanted; n++) {
-            if (knownLastPage != null && n > knownLastPage) break
+          for (var n = next; n < next + maxPages && passed < targetCount() && !broken(); n++) {
+            if (stopped()) return
+            if (knownLastPage != null && n > knownLastPage) { reason = '最終ページ'; break }
+            // 1ページ目で足りなければ、まとめ読みできる検索は先の分をまとめて読む
+            if (n > next && !pageCached(n) && bulkActive() && bulk.parallel >= 2) {
+              var ahead = Math.min(12, next + maxPages - n, knownLastPage != null ? knownLastPage - n + 1 : 12)
+              if (ahead > 1) await primeFromApi(n, ahead, runLifetime.signal)
+            }
             var result = await fetchPageCached(n, {scope:'PREFETCH', signal:runLifetime.signal, requestId:'PREFETCH-p' + n})
-            if (page._disposed) return
-            if (!result?.items?.length) break
+            if (stopped()) return
+            if (!result?.items?.length) { reason = '最終ページ'; break }
             await loadBulkTags(result.items)
-            if (page._disposed) return
+            if (stopped()) return
+            var unknown = [], fresh = 0
             result.items.forEach(function(item) {
-              if (!shown.has(item.id) && !CandidateFilter.reason(item, model.config) && !bulkNgReason(item)) { shown.add(item.id); ids.push(item.id) }
+              if (!item?.id || seen.has(item.id)) return
+              seen.add(item.id)
+              fresh++
+              if (CandidateFilter.reason(item, model.config) || bulkNgReason(item)) { known++; CandidateFilter.noteRejected(item) }
+              else unknown.push(item)
             })
-            model.requestThumbInfo.prefetchDetails?.(ids.slice(0, 96))
-            if (result.hasNextPage === false) break
+            emptyPages = fresh ? 0 : emptyPages + 1
+            // 詳細は必要な分だけ、数件ずつ
+            while (unknown.length && passed < targetCount() && !broken()) {
+              if (!model.config.useGetThumbInfo.value) { passed += unknown.length; break }
+              var batch = unknown.splice(0, Math.min(6, targetCount() - passed))
+              var verdicts = await Promise.all(batch.map(function(item) { return model.judgeUnseen(item) }))
+              if (stopped()) return
+              judged += batch.length
+              passed += verdicts.filter(function(ng) { return ng === false }).length
+              verdicts.forEach(function(ng) { failures = ng === null ? failures + 1 : 0 })
+            }
+            if (result.hasNextPage === false) { reason = '最終ページ'; break }
           }
+          console.log(LOG, '次ページの先読み:', {from:next, passed:passed, target:targetCount(), detailChecked:judged,
+            skippedWithoutDetail:known, stop:passed >= targetCount() ? '目標件数' : broken() ? '通信の失敗または新しい動画なしが続いた' : reason})
         } catch (e) {
           // Only a head start: the next page fetches normally if this fails.
-          console.warn(LOG, '先読みに失敗:', e)
+          if (e?.name !== 'AbortError') console.warn(LOG, '先読みに失敗:', e)
         }
       }
 
@@ -22447,6 +22517,11 @@ var CardActions = (function () {
                 verdictTrackers.push(ZenzaShare.track(movie, config))
               }
               return result
+            }
+            model.trackUnseen = function(movie) {
+              const disposers = [ZenzaShare.track(movie, config)]
+              if (verdictCache.enabled()) disposers.push(NgVerdictCache.track(movie, config, document))
+              return () => disposers.forEach(dispose => dispose?.())
             }
             page._diagnostics = model.diagnostics
             page._ownerNames = model.ownerNames
