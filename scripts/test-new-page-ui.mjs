@@ -138,6 +138,22 @@ for(const height of [320,520]){
 }
 await page.setViewportSize(size);
 // 広い画面では内訳と設定が横に並び、狭い画面では縦に並んで画面内に収まる
+// NGが増えている間も、メニューの要素は作り直されず、押している途中で数が変わってもクリックできる
+{
+  const owners=page.getByRole('menuitem',{name:/NGされた投稿者を見る/});
+  const node=await owners.elementHandle(),before=await owners.boundingBox(),head=await page.locator('.nrn-hm-head b').textContent();
+  const id=await page.locator('[data-decoration-video-id]:not(.nrn-hide)').last().getAttribute('data-decoration-video-id');
+  await page.mouse.move(before.x+before.width/2,before.y+before.height/2);await page.mouse.down();
+  await page.evaluate(t=>window.__m.config.ngMovies.addAsync(t),id);
+  await page.waitForFunction(t=>document.querySelector('.nrn-hm-head b').textContent!==t,head);
+  assert.equal(await node.evaluate(el=>el.isConnected),true,'the button is not replaced');
+  assert.deepEqual(await owners.boundingBox(),before,'the button does not move');
+  await page.mouse.up();
+  await page.locator('.nrn-ui-sheet').waitFor();
+  await page.keyboard.press('Escape');
+  await page.evaluate(t=>window.__m.config.ngMovies.removeAsync([t]),id);
+  await page.locator('#nrn-header-ng-menu').click();
+}
 const cols=()=>page.evaluate(()=>{const r=s=>document.querySelector(s).getBoundingClientRect();return {page:r('.nrn-hm-page'),set:r('.nrn-hm-settings'),pop:r('.nrn-hm-pop'),width:document.documentElement.clientWidth}});
 await page.setViewportSize({width:1200,height:670});
 let c=await cols();assert.ok(c.set.left>=c.page.right-1,'two columns');assert.ok(c.pop.right<=c.width,'inside window');
