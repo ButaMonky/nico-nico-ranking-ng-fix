@@ -62,6 +62,9 @@ try {
   const rows = await page.locator('.nrn-ol-row').allTextContents();
   assert.match(rows[1], /2本を非表示・タイトル「NG対象」/);
   assert.match(rows[2], /退会など/);
+  // 隠した動画は投稿者ごとに3本まで、手元の数字つきで出る
+  assert.equal(await page.locator('.nrn-ol-row').nth(1).locator('.nrn-ol-video').count(), 2);
+  assert.equal(await page.locator('.nrn-ol-row').nth(1).locator('.nrn-ol-stats [title="再生"]').first().textContent(), '1');
   if (process.env.NRN_SHOT) await page.screenshot({path:process.env.NRN_SHOT});
   await page.getByRole('button', {name:'投稿者Aを必ず表示'}).click();
   await page.waitForFunction(() => !document.querySelector('[data-decoration-video-id="sm1"]').classList.contains('nrn-hide')
