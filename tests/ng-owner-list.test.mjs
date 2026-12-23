@@ -53,3 +53,20 @@ test('owner list: counts and thumbnails come from data already held, unknown sta
     {id:'sm2', title:'b', views:5, comments:2, likes:1, duration:65, thumb:'https://example.invalid/b'},
   ]);
 });
+
+test('owner list: counts missing from the model are read from the shown card', async () => {
+  const code = await readFile(new URL('../src/ui/ng-owner-list.js', import.meta.url), 'utf8');
+  const context = {
+    Network:{createQueue:() => () => {}}, OwnerId:{safe:v => Number(v), canonical:v => String(v)},
+    OwnerEvidence:{normalize:o => o}, NgActions:{reasonsOf:() => []}, CandidateFilter:{reason:() => null},
+  };
+  vm.runInNewContext(code + '\nresult = NgOwnerList', context);
+  const elem = {isConnected:true,
+    querySelector:s => s === 'a time span' ? {textContent:'4:18'} : {getAttribute:() => 'https://example.invalid/thumbnails/1'},
+    querySelectorAll:() => ['9.8万', '5,207', '4,246'].map(textContent => ({textContent}))};
+  const movies = new Map([['sm1', {id:'sm1', title:'a', ng:true, contributor:{type:'user', id:1}}]]);
+  const set = () => ({set:new Set()});
+  const {rows} = context.result.collect({movieRoots:[{movieId:'sm1', elem}]}, {movies, config:{allowUserIds:set(), allowChannelIds:set()}});
+  assert.deepEqual(JSON.parse(JSON.stringify(rows[0].videos[0])),
+    {id:'sm1', title:'a', views:98000, comments:5207, likes:4246, duration:258, thumb:'https://example.invalid/thumbnails/1'});
+});

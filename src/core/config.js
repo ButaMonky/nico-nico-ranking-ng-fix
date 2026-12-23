@@ -124,8 +124,8 @@
       this.ngUserNames = arrayStore('ngUserNames', true)
       this.ngChannelIds = arrayStore('ngChannelIds')
       this.ngMovieVisible = ngMovieVisibleStore()
-      // 161: ヘッダーのメニューの「この分だけ見る」。保存しない一時的な値で、
-      // 隠れている理由のキー（NgActions.reasonsOf の key）を入れる。null で通常。
+      // 保存しない一時的な値。理由のキーを入れるとその理由の動画を隠さない。161.26 で「この分だけ見る」が
+      // 別の一覧になってからは、「今回だけ表示」の変化を知らせるためだけに使う。
       this.ngPeekReason = (function() {
         var value
         return new Store(function(_, d) { return value === undefined ? d : value }, function(_, v) { value = v }, 'ngPeekReason', null)

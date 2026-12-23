@@ -117,16 +117,14 @@ await page.evaluate(id=>{const m=window.__m.movies.get(id);m.metadata.tags='know
 assert.equal((await tagItem.textContent()).trim(),'タグを選んでNG…');
 assert.equal(await tagItem.isDisabled(),false);
 await page.keyboard.press('Escape');
-// ヘッダーのメニュー: この分だけ見る → その理由の動画だけ出る
+// ヘッダーのメニュー: この分だけ見る → カードは戻さず、その理由の動画を軽い一覧で出す
 await page.locator('#nrn-header-ng-menu').click();
-const peek=page.locator('.nrn-hm-row .nrn-ui-link',{hasText:'この分だけ見る'}).first();
-await peek.click();
-await page.waitForFunction(()=>document.querySelectorAll('.nrn-is-ng:not(.nrn-hide)').length>0);
-const peekKey=await M(()=>window.__m.config.ngPeekReason.value);
-assert.ok(peekKey,'peek reason set');
-await page.waitForFunction(()=>document.querySelectorAll('.nrn-is-ng:not(.nrn-hide) .nrn-cb-reason').length>0,{},{timeout:3000});
-await page.locator('.nrn-hm-row .nrn-ui-link',{hasText:'戻す'}).click();
-await page.waitForFunction(()=>window.__m.config.ngPeekReason.value===null);
+const hiddenBefore=await page.locator('.nrn-hide').count();
+await page.locator('.nrn-hm-row .nrn-ui-link',{hasText:'この分だけ見る'}).first().click();
+await page.locator('.nrn-ol-grid .nrn-ol-video').first().waitFor();
+assert.equal(await page.locator('.nrn-hide').count(),hiddenBefore,'the page cards stay hidden');
+await page.keyboard.press('Escape');
+await page.locator('#nrn-header-ng-menu').click();
 assert.equal(await page.getByText('最近追加したNG').count(),0,'no recent list in the menu');
 // 低い画面でもメニューは画面内に収まり、いちばん下の項目まで押せる
 const size=page.viewportSize();
