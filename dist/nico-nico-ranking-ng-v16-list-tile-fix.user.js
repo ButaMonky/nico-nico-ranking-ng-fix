@@ -6,7 +6,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.24
+// @version      161.25
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -210,7 +210,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.24'
+  var NRN_VERSION = '161.25'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -1183,7 +1183,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       options = options || {}
       const doc = anchor.ownerDocument, win = doc.defaultView
       ensureCss(doc)
-      const pop = h(doc, 'div', {class:'nrn-ui-pop', role:options.role || 'menu', 'data-nrn-ui':'pop'})
+      const pop = h(doc, 'div', {class:'nrn-ui-pop' + (options.className ? ' ' + options.className : ''), role:options.role || 'menu', 'data-nrn-ui':'pop'})
       pop.append(content)
       doc.body.append(pop)
       // 画面に収まらないときは高さを詰めて中でスクロールする（下端が画面外に出ると下の項目が押せない）。
@@ -13842,10 +13842,16 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
 #nrn-header-ng-menu[data-off="true"] { color:var(--nrn-ui-sub); }
 .nrn-hm-warnmark { color:var(--nrn-ui-selfad); font-weight:700; }
 .nrn-hm-warn { color:var(--nrn-ui-selfad); font-weight:700; }
-.nrn-hm-head { padding:8px 14px 10px; border-bottom:1px solid var(--nrn-ui-line); margin-bottom:4px; }
+.nrn-ui-pop.nrn-hm-pop { width:640px; max-width:calc(100vw - 16px); }
+.nrn-hm-cols { display:flex; align-items:stretch; }
+.nrn-hm-col { min-width:0; }
+.nrn-hm-page { flex:0 0 360px; border-right:1px solid var(--nrn-ui-line); }
+.nrn-hm-settings { flex:1; }
+@media (max-width:640px) { .nrn-ui-pop.nrn-hm-pop { width:360px; } .nrn-hm-cols { display:block; } .nrn-hm-page { border-right:0; border-bottom:1px solid var(--nrn-ui-line); } }
+.nrn-hm-head { padding:8px 14px 10px; border-bottom:1px solid var(--nrn-ui-line); }
 .nrn-hm-head small { display:block; font-size:12px; color:var(--nrn-ui-sub); }
 .nrn-hm-head b { font-size:15px; }
-.nrn-hm-row { display:flex; align-items:center; gap:8px; min-height:30px; padding:0 14px 0 40px; font-size:13px; }
+.nrn-hm-row { display:flex; align-items:center; gap:8px; min-height:30px; padding:0 14px 0 20px; font-size:13px; }
 .nrn-hm-row > span:first-child { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .nrn-hm-row small { color:var(--nrn-ui-sub); font-size:12px; }
 .nrn-hm-row.active { background:var(--nrn-ui-accent-soft); }
@@ -13879,39 +13885,41 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
           : 'NG ' + counts.total + '件（このページ ' + counts.onPage + '件' + (counts.excluded ? '・補充で除外 ' + counts.excluded + '件' : '') + '）'
       }
       function buildMenu() {
-        const box = h('div')
+        // 左の列はこのページの内訳、右の列は設定。縦に長くしないので、低い画面でも設定まで届く
+        const box = h('div'), left = h('div', {class:'nrn-hm-col nrn-hm-page'}), right = h('div', {class:'nrn-hm-col nrn-hm-settings'})
         const off = !ScreenScope.ngEnabled(config)
         box.append(h('div', {class:'nrn-hm-head'}, h('small', {text:'このページ' + (ScreenScope.searchLabel() ? '（' + ScreenScope.searchLabel() + '）' : '')}),
           h('b', {text: off ? 'NGを使っていません' : counts.total + '件を隠しています'})))
-        box.append(UiKit.switchRow(doc, '隠した動画をすべて表示', '理由の印つきで元の位置に', config.ngMovieVisible.value, v => { config.ngMovieVisible.value = v }))
+        box.append(h('div', {class:'nrn-hm-cols'}, left, right))
+        left.append(UiKit.switchRow(doc, '隠した動画をすべて表示', null, config.ngMovieVisible.value, v => { config.ngMovieVisible.value = v }))
         const peek = config.ngPeekReason.value
         const reasons = NgActions.breakdown(onPageMovies()).slice(0, 6)
         for (const r of reasons) {
           const active = peek === r.key
           const b = h('button', {type:'button', class:'nrn-ui-link', text: active ? '戻す' : 'この分だけ見る'})
           b.addEventListener('click', () => { config.ngPeekReason.value = active ? null : r.key; refresh() })
-          box.append(h('div', {class:'nrn-hm-row' + (active ? ' active' : '')}, h('span', {text:r.label}), h('b', {text:String(r.count)}), b))
+          left.append(h('div', {class:'nrn-hm-row' + (active ? ' active' : '')}, h('span', {text:r.label}), h('b', {text:String(r.count)}), b))
         }
-        if (counts.excluded) box.append(h('div', {class:'nrn-hm-row'}, h('span', {text:'補充のときに読み込む前に除外'}), h('b', {text:String(counts.excluded)}), h('small', {text:'「すべて表示」で表示'})))
+        if (counts.excluded) left.append(h('div', {class:'nrn-hm-row', title:'「隠した動画をすべて表示」で見られます'}, h('span', {text:'補充のときに読み込む前に除外'}), h('b', {text:String(counts.excluded)})))
         const carried = typeof page._autoFillShownBefore === 'function' ? page._autoFillShownBefore() : 0
-        if (carried) box.append(h('div', {class:'nrn-hm-row'}, h('span', {text:'前のページで表示済みのため省略'}), h('b', {text:String(carried)})))
+        if (carried) left.append(h('div', {class:'nrn-hm-row'}, h('span', {text:'前のページで表示済みのため省略'}), h('b', {text:String(carried)})))
         if (warning) {
           const item = UiKit.menuItem(doc, 'user', 'フォロワーが' + config.followerWarnThreshold.value + '人を超える' + warning + '人を隠しています', () => { close(); NgOwnerList.open(page, model) })
           item.classList.add('nrn-hm-warn')
-          box.append(item)
+          left.append(h('div', {class:'nrn-ui-sep'}), item)
         }
         if (counts.total && typeof NgOwnerList !== 'undefined') {
-          box.append(UiKit.menuItem(doc, 'user', 'NGされた投稿者を見る', () => { close(); NgOwnerList.open(page, model) }, 'フォロワー数つき'))
+          if (!warning) left.append(h('div', {class:'nrn-ui-sep'}))
+          left.append(UiKit.menuItem(doc, 'user', 'NGされた投稿者を見る', () => { close(); NgOwnerList.open(page, model) }, 'フォロワー数つき'))
         }
-        box.append(h('div', {class:'nrn-ui-sep'}))
-        if (ScreenScope.searchKey()) box.append(UiKit.switchRow(doc, 'この検索ではNGを使わない', null, off && ScreenScope.disabledSearches(config).some(e => e.key === ScreenScope.searchKey()),
+        if (ScreenScope.searchKey()) right.append(UiKit.switchRow(doc, 'この検索ではNGを使わない', null, off && ScreenScope.disabledSearches(config).some(e => e.key === ScreenScope.searchKey()),
           v => { ScreenScope.setSearchDisabled(config, v); render(); refresh() }))
-        if (!/^\/ranking(\/|$)/.test(location.pathname)) box.append(UiKit.switchRow(doc, '自動で補充', null, config.autoFillEnabled.value, v => { config.autoFillEnabled.value = v }))
+        if (!/^\/ranking(\/|$)/.test(location.pathname)) right.append(UiKit.switchRow(doc, '自動で補充', null, config.autoFillEnabled.value, v => { config.autoFillEnabled.value = v }))
         const select = h('select', {class:'nrn-hm-select', 'aria-label':'カードの情報'},
           ...[['auto','自動'],['none','なし'],['tags','タグも']].map(([v, t]) => { const o = h('option', {value:v, text:t}); o.selected = config.cardInfoMode.value === v; return o }))
         select.addEventListener('change', () => { config.cardInfoMode.value = select.value })
-        box.append(h('label', {class:'nrn-ui-switchrow'}, h('div', null, 'カードの情報', h('small', {text:'カードの下に出す1行'})), select))
-        box.append(h('div', {class:'nrn-ui-sep'}), UiKit.menuItem(doc, 'gear', '設定を開く', () => { close(); page.showConfigDialog(config) }, 'Alt+N'))
+        right.append(h('label', {class:'nrn-ui-switchrow', title:'カードの下に出す1行'}, h('div', null, 'カードの情報'), select))
+        right.append(h('div', {class:'nrn-ui-sep'}), UiKit.menuItem(doc, 'gear', '設定を開く', () => { close(); page.showConfigDialog(config) }, 'Alt+N'))
         return box
       }
       function close() { pop?.close(); pop = null }
@@ -13919,7 +13927,7 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       elem.addEventListener('click', () => {
         if (pop && !pop.closed) { close(); return }
         elem.setAttribute('aria-expanded', 'true')
-        pop = UiKit.popover(elem, buildMenu(), {role:'menu', onClose: () => { elem.setAttribute('aria-expanded', 'false'); pop = null }})
+        pop = UiKit.popover(elem, buildMenu(), {role:'menu', className:'nrn-hm-pop', onClose: () => { elem.setAttribute('aria-expanded', 'false'); pop = null }})
       })
       const offAction = NgActions.on(() => refresh())
       /** @type {Array<[string, () => void]>} */
