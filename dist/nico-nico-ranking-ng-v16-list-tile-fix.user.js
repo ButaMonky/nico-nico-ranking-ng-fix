@@ -14144,28 +14144,32 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
           h('b', {text: off ? 'NGを使っていません' : counts.total + '件を隠しています'})))
         box.append(h('div', {class:'nrn-hm-cols'}, left, right))
         left.append(UiKit.switchRow(doc, '隠した動画をすべて表示', null, config.ngMovieVisible.value, v => { config.ngMovieVisible.value = v }))
+        // 投稿者の一覧は、件数で増減する内訳より上に置く（NGが増えている間も位置が動かない）
+        if (counts.total && typeof NgOwnerList !== 'undefined') {
+          const item = UiKit.menuItem(doc, 'user', 'NGされた投稿者を見る', () => { close(); NgOwnerList.open(page, model) }, 'フォロワー数つき')
+          item.dataset.k = 'owners'
+          left.append(item)
+        }
+        if (warning) {
+          const item = UiKit.menuItem(doc, 'user', 'フォロワーが' + config.followerWarnThreshold.value + '人を超える' + warning + '人を隠しています', () => { close(); NgOwnerList.open(page, model) })
+          item.classList.add('nrn-hm-warn')
+          item.dataset.k = 'warn'
+          left.append(item)
+        }
+        if (left.children.length > 1) left.append(h('div', {class:'nrn-ui-sep'}))
         const reasons = NgActions.breakdown(onPageMovies()).slice(0, 6)
         for (const r of reasons) {
           const b = h('button', {type:'button', class:'nrn-ui-link', text:'この分だけ見る'})
           b.addEventListener('click', () => { close(); NgOwnerList.openVideos(page, model, r) })
-          left.append(h('div', {class:'nrn-hm-row'}, h('span', {text:r.label}), h('b', {text:String(r.count)}), b))
+          left.append(h('div', {class:'nrn-hm-row', 'data-k':'r:' + r.key}, h('span', {text:r.label}), h('b', {text:String(r.count)}), b))
         }
         if (counts.excluded) {
           const b = h('button', {type:'button', class:'nrn-ui-link', text:'見る'})
           b.addEventListener('click', () => { close(); NgOwnerList.openVideos(page, model, {key:null, label:'補充のときに読み込む前に除外'}) })
-          left.append(h('div', {class:'nrn-hm-row'}, h('span', {text:'補充のときに読み込む前に除外'}), h('b', {text:String(counts.excluded)}), b))
+          left.append(h('div', {class:'nrn-hm-row', 'data-k':'excluded'}, h('span', {text:'補充のときに読み込む前に除外'}), h('b', {text:String(counts.excluded)}), b))
         }
         const carried = typeof page._autoFillShownBefore === 'function' ? page._autoFillShownBefore() : 0
-        if (carried) left.append(h('div', {class:'nrn-hm-row'}, h('span', {text:'前のページで表示済みのため省略'}), h('b', {text:String(carried)})))
-        if (warning) {
-          const item = UiKit.menuItem(doc, 'user', 'フォロワーが' + config.followerWarnThreshold.value + '人を超える' + warning + '人を隠しています', () => { close(); NgOwnerList.open(page, model) })
-          item.classList.add('nrn-hm-warn')
-          left.append(h('div', {class:'nrn-ui-sep'}), item)
-        }
-        if (counts.total && typeof NgOwnerList !== 'undefined') {
-          if (!warning) left.append(h('div', {class:'nrn-ui-sep'}))
-          left.append(UiKit.menuItem(doc, 'user', 'NGされた投稿者を見る', () => { close(); NgOwnerList.open(page, model) }, 'フォロワー数つき'))
-        }
+        if (carried) left.append(h('div', {class:'nrn-hm-row', 'data-k':'carried'}, h('span', {text:'前のページで表示済みのため省略'}), h('b', {text:String(carried)})))
         if (ScreenScope.searchKey()) right.append(UiKit.switchRow(doc, 'この検索ではNGを使わない', null, off && ScreenScope.disabledSearches(config).some(e => e.key === ScreenScope.searchKey()),
           v => { ScreenScope.setSearchDisabled(config, v); render(); refresh() }))
         if (!/^\/ranking(\/|$)/.test(location.pathname)) right.append(UiKit.switchRow(doc, '自動で補充', null, config.autoFillEnabled.value, v => { config.autoFillEnabled.value = v }))
@@ -14176,8 +14180,29 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
         right.append(h('div', {class:'nrn-ui-sep'}), UiKit.menuItem(doc, 'gear', '設定を開く', () => { close(); page.showConfigDialog(config) }, 'Alt+N'))
         return box
       }
+      // 開いているメニューは作り直さず、変わった所だけ書き換える。丸ごと差し替えると、NGが増えている間
+      // ボタンが点滅し、押している最中に消えてクリックできない。残す要素は data-k と class で見分ける。
+      const sameKind = (a, b) => a.nodeName === b.nodeName && (a.nodeType !== 1 ||
+        (a.getAttribute('class') === b.getAttribute('class') && a.getAttribute('data-k') === b.getAttribute('data-k')))
+      function patch(old, next) {
+        if (old.nodeType !== 1) { if (old.nodeValue !== next.nodeValue) old.nodeValue = next.nodeValue; return }
+        for (const {name} of [...old.attributes]) if (!next.hasAttribute(name)) old.removeAttribute(name)
+        for (const {name, value} of [...next.attributes]) if (old.getAttribute(name) !== value) old.setAttribute(name, value)
+        let at = old.firstChild
+        for (const child of [...next.childNodes]) {
+          let found = at
+          while (found && !sameKind(found, child)) found = found.nextSibling
+          if (!found) { old.insertBefore(child, at); continue }
+          if (found === at) at = at.nextSibling
+          else old.insertBefore(found, at)
+          patch(found, child)
+        }
+        while (at) { const rest = at.nextSibling; at.remove(); at = rest }
+        if (old.nodeName === 'INPUT') old.checked = next.checked
+        else if (old.nodeName === 'SELECT') old.value = next.value
+      }
       function close() { pop?.close(); pop = null }
-      function refresh() { if (!pop || pop.closed) return; const old = pop.elem.firstChild; old.replaceWith(buildMenu()); pop.place() }
+      function refresh() { if (!pop || pop.closed) return; patch(pop.elem.firstChild, buildMenu()); pop.place() }
       elem.addEventListener('click', () => {
         if (pop && !pop.closed) { close(); return }
         elem.setAttribute('aria-expanded', 'true')
