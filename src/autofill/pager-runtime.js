@@ -352,18 +352,23 @@
         if (bulk.api === false) return false
         var key = PagerJourney.searchKey(sourceHref)
         try {
+          var checked = null // 順番の確認で読んだ分は読み直さない
           var known = bulk.queries.get(key)
           if (known === undefined) {
             var candidates = apiQueries()
             if (!candidates.length) { bulk.queries.set(key, false); return false }
+            var apiPage = Math.ceil(first / 3)
+            // 順番の確認に使うHTMLと、APIの1回目は同時に読む
+            var early = fetchApiPage(candidates[0], apiPage, signal)
+            early.catch(function() {})
             var sample = await fetchPageCached(first, {scope:'RUN', signal:signal, requestId:'RUN-bulk-p' + first})
             var ids = function(list) { return list.map(function(item) { return item.id }).join() }
-            var apiPage = Math.ceil(first / 3)
             known = false
             for (var query of candidates) {
-              var data = await fetchApiPage(query, apiPage, signal)
+              var data = await (query === candidates[0] ? early : fetchApiPage(query, apiPage, signal))
               if (ids(apiSitePages(data, apiPage, null)[(first - 1) % 3].items) !== ids(sample.items)) continue
               known = {query:query, playlist:sample.items[0]?.__nrnPlaylist ?? null}
+              checked = data
               break
             }
             bulk.queries.set(key, known)
@@ -373,7 +378,7 @@
           if (from > 50) return false
           await Promise.all(Array.from({length:to - from + 1}, async function(_, i) {
             var apiPage = from + i
-            var data = await fetchApiPage(known.query, apiPage, signal)
+            var data = checked && apiPage === from ? checked : await fetchApiPage(known.query, apiPage, signal)
             apiSitePages(data, apiPage, known.playlist).forEach(function(result) {
               var cacheKey = key + '#' + result.pageNumber
               if (result.pageNumber >= first && result.items.length && !pageCache.has(cacheKey)) {
@@ -391,10 +396,31 @@
           return false
         }
       }
+      // 最初のページを判定している間に、次のページを読んでおく（補充で必ず使う分だけ）
+      var warming = null
+      var warmPages = function() {
+        if (useSnapshot || !autoFillActive()) return
+        if (knownLastPage != null && currentPageNumber() >= knownLastPage) return
+        if (targetCount() <= originalMovieIds.size) return
+        var next = currentPageNumber() + 1
+        if (pageCached(next)) return
+        // 失敗したら、補充のときに取り直して扱う
+        var control = refillController = new AbortController() // 自動補充を止めたら一緒に中止する
+        runLifetime.signal.addEventListener('abort', function() { control.abort() }, {once:true})
+        fetchPageCached(next, {scope:'RUN', signal:control.signal, requestId:'RUN-autofill-p' + next}).catch(function() {})
+      }
+      var pageCached = function(pageNumber) {
+        var entry = pageCache.get(PagerJourney.searchKey(sourceHref) + '#' + pageNumber)
+        return Boolean(entry) && Date.now() - entry.at <= 5 * 60 * 1000
+      }
+      var readAhead = function(first, signal) {
+        if (!warming) warming = primePages(first, signal).catch(function() {}).then(function() { warming = null })
+      }
       var primePages = async function(first, signal) {
         if (!bulkActive() || bulk.parallel < 2) return
         var key = PagerJourney.searchKey(sourceHref)
-        if (pageCache.has(key + '#' + first) && Date.now() - pageCache.get(key + '#' + first).at <= 5 * 60 * 1000) return
+        if (warming) await warming
+        if (pageCached(first)) return
         var shortage = targetCount() - visibleTotalCount() - candidatePool.length
         if (shortage <= 0) return
         var seen = totalFetchedItems, passed = seen - totalCheapPrefilteredNg - totalDuplicatesRemoved

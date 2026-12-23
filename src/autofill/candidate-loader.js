@@ -87,6 +87,12 @@
               break
             }
 
+            // 通信を待つ前に、もう見つかった候補があれば先にカードにする
+            if (candidatePool.length && issuedThisCall && typeof pageCached === 'function' && !pageCached(pageNumber)) {
+              readAhead(pageNumber, signal) // 判定している間に次を読んでおく
+              break
+            }
+
             console.log(LOG, '次ページ取得判断:', {
               requestedPage: pageNumber,
               currentPage: currentPageNumber(),
@@ -203,6 +209,10 @@
             }
             logCandidateTable('ページ ' + pageNumber + ' 候補', cheap.passed)
             cheap.passed.forEach(function(item) { candidatePool.push(item) })
+            // 次のページを読んでいる間に、使う分の詳細を先に取り始める
+            model.requestThumbInfo?.fetchAhead?.(candidatePool.slice(0, minNeeded).map(function(item) { return item.id }).filter(function(id) {
+              return !(model.config.sessionDetailCacheEnabled?.value && detailCache.has(id))
+            }))
 
             if (!items.length) break
           }

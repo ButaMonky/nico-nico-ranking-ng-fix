@@ -31,6 +31,29 @@
         })
       }
 
+      var revealSettled = function(ids) {
+        var next = 0, queued = false, stopped = false, watched = []
+        var reveal = function() {
+          queued = false
+          if (stopped || page._disposed) return
+          var ready = []
+          while (next < ids.length && model.movies.get(ids[next])?.metadataSettled) ready.push(ids[next++])
+          if (!ready.length) return
+          removePending(ready)
+          rebalanceOverflow()
+        }
+        var changed = function() { if (!queued) { queued = true; Promise.resolve().then(reveal) } }
+        ids.forEach(function(id) {
+          var movie = model.movies.get(id)
+          if (movie) { movie.on('metadataChanged', changed); watched.push(movie) }
+        })
+        changed()
+        return function() {
+          stopped = true
+          watched.forEach(function(movie) { movie.off('metadataChanged', changed) })
+        }
+      }
+
       var chooseDetailBatchSize = function(shortage) {
         if (typeof shortage !== 'number' || !Number.isFinite(shortage) || shortage <= 0) return 0
         var need = Math.ceil(shortage)
@@ -283,7 +306,10 @@
 
         var thumbStart = performance.now()
         model.requestThumbInfo(true)
+        // 判定が済んだカードから順に出す（並び順の先頭から続いている分だけ）
+        var stopReveal = selfAdRuleRequired() ? null : revealSettled(addedIds)
         var completed = await waitForThumbInfo(addedIds, 30000)
+        stopReveal?.()
         if (page._disposed) return
         var thumbEnd = performance.now()
 

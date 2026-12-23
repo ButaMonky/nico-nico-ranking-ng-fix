@@ -106,6 +106,7 @@
 
         var thumbStart = performance.now()
         model.requestThumbInfo(true)
+        if (typeof warmPages === 'function') warmPages()
         var completed = await waitForThumbInfo([...originalMovieIds], 30000)
         if (page._disposed) return
         const countedMovies = [...new Set(originalRoots.filter(root => root.elem.matches('[data-decoration-video-id][data-anchor-area="main"]:not([data-anchor-detail="nicoad"])')).map(root => root.movieId))]
