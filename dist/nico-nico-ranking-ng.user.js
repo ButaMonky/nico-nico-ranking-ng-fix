@@ -6,7 +6,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.30
+// @version      161.31
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -210,7 +210,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.30'
+  var NRN_VERSION = '161.31'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -18769,10 +18769,12 @@ var CardActions = (function () {
           else line = '補充完了 ' + visibleNow + '件'
           badge.dataset.nrnPill = 'true'
           line = (done ? '✓ ' : '') + line
+          if (prefetchNote) line += ' · ' + prefetchNote.text
           if (badge.textContent !== line) badge.textContent = line
           badge.title = '押すと詳しく（もう一度押すと戻ります）'
           clearTimeout(badge._nrnHideTimer)
-          if (done) badge._nrnHideTimer = setTimeout(function() { if (!badge._nrnExpanded) badge.hidden = true }, 5000)
+          // 次ページを調べている間は消さない
+          if (done && !prefetchNote?.running) badge._nrnHideTimer = setTimeout(function() { if (!badge._nrnExpanded) badge.hidden = true }, 5000)
           else badge.hidden = false
           return
         }
@@ -18814,6 +18816,7 @@ var CardActions = (function () {
                 ? '（' + developerSuiteStep + '/' + developerSuiteTotalSteps + ' ' + developerSuiteStatus + '）'
                 : '（' + developerSuiteStatus + '）')
             : '開発者モード：OFF',
+          prefetchNote ? prefetchNote.text : '',
           adPending ? 'ニコニコ広告：' + adPending + '件取得中' : 'ニコニコ広告：待機なし',
           '経過時間：' + elapsedText(elapsed),
           lastTiming ? '直近処理：' + elapsedText(lastTiming.totalMs) : '',
@@ -19985,6 +19988,11 @@ var CardActions = (function () {
       // 161.30: 今のページが終わったら、次のページで目標の件数がNGでない動画で埋まるまで先に調べる。
       // 見つけたNGは記憶するだけで、今のページのNG件数には入れない。
       var prefetchStarted = false
+      var prefetchNote = null // 右下の進捗に出す次ページの状況 {text, running}
+      var showPrefetch = function(text, running) {
+        prefetchNote = text ? {text:text, running:running} : null
+        updateStatus()
+      }
       var prefetchNextPage = async function(completed) {
         if (prefetchStarted || page._disposed || useSnapshot || !autoFillActive()) return
         if (!model.config.autoFillPrefetch?.value || typeof model.judgeUnseen !== 'function') return
@@ -20001,7 +20009,10 @@ var CardActions = (function () {
         var stopped = function() {
           return page._disposed || runLifetime.signal.aborted || !autoFillActive() || !model.config.autoFillPrefetch.value
         }
+        var progress = function() { return Math.min(passed, targetCount()) + ' / ' + targetCount() + '件' }
+        var finished = false
         try {
+          showPrefetch('次ページを調べ中 ' + progress(), true)
           for (var n = next; n < next + maxPages && passed < targetCount() && !broken(); n++) {
             if (stopped()) return
             if (knownLastPage != null && n > knownLastPage) { reason = '最終ページ'; break }
@@ -20033,14 +20044,27 @@ var CardActions = (function () {
               judged += batch.length
               passed += verdicts.filter(function(ng) { return ng === false }).length
               verdicts.forEach(function(ng) { failures = ng === null ? failures + 1 : 0 })
+              showPrefetch('次ページを調べ中 ' + progress(), true)
             }
             if (result.hasNextPage === false) { reason = '最終ページ'; break }
           }
+          finished = true
+          showPrefetch(passed >= targetCount() ? '次ページの準備OK ' + progress()
+            : broken() ? '次ページの調査を中断 ' + progress()
+            : reason === '最終ページ' ? '次ページは最後まで調べました ' + progress()
+            : '次ページは打ち切りまで調べました ' + progress(), false)
           console.log(LOG, '次ページの先読み:', {from:next, passed:passed, target:targetCount(), detailChecked:judged,
             skippedWithoutDetail:known, stop:passed >= targetCount() ? '目標件数' : broken() ? '通信の失敗または新しい動画なしが続いた' : reason})
         } catch (e) {
           // Only a head start: the next page fetches normally if this fails.
-          if (e?.name !== 'AbortError') console.warn(LOG, '先読みに失敗:', e)
+          if (e?.name !== 'AbortError') {
+            console.warn(LOG, '先読みに失敗:', e)
+            finished = true
+            showPrefetch('次ページの調査を中断 ' + progress(), false)
+          }
+        } finally {
+          // 途中でオフにしたときは表示を消す
+          if (!finished && !page._disposed) showPrefetch(null)
         }
       }
 

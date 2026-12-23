@@ -43,7 +43,7 @@ try{
   window.wire={pages:[],details:[]};
   window.GM_xmlhttpRequest=o=>{const id=String(o.url).split('/').pop();if(String(o.url).includes('/getthumbinfo/'))wire.details.push(id);const timer=setTimeout(()=>details[id]?o.onload?.({status:200,responseText:details[id]}):o.onerror?.({}),1);return {abort(){clearTimeout(timer);}};};
   window.fetch=async value=>{const u=new URL(value,location.href);if(u.origin!==location.origin)return new Response('',{status:404});wire.pages.push(Number(u.searchParams.get('page')||1));return new Response(pages[Number(u.searchParams.get('page')||1)],{status:200});};
- },{settings:{...data.settings,autoFillTargetCount:12,autoFillAdMode:'none',ngTags:['ngtag']},
+ },{settings:{...data.settings,autoFillTargetCount:12,autoFillAdMode:'none',statusPanelMode:'compact',ngTags:['ngtag']},
   // sm14 and sm15 on page 2 carry an NG tag.
   details:Object.fromEntries(data.items.map(x=>[x.id,['sm14','sm15'].includes(x.id)?data.xml(x.id).replace('<tags>','<tags><tag>ngtag</tag>'):data.xml(x.id)])),pages:pageHtml});
  const ids=(from,to)=>data.items.slice(from-1,to).map(x=>x.id);
@@ -58,6 +58,7 @@ try{
  assert.ok(!wire.details.includes('sm27'),'stops at the target');
  assert.equal(new Set(wire.details).size,wire.details.length,'no detail is requested twice');
  assert.equal(await page.evaluate(()=>document.querySelectorAll('[data-decoration-video-id]').length>0&&[...document.querySelectorAll('[data-decoration-video-id]')].filter(e=>e.getClientRects().length).length),12,'prefetch adds no card here');
+ await page.waitForFunction(()=>document.body.textContent.includes('次ページの準備OK 12 / 12件'),{},{timeout:5000});
  assert.equal(await page.evaluate(()=>testPage._autoFillNgExcluded?.()||0),0,'not counted as NG on this page');
  await page.waitForFunction(()=>/sm14/.test(window.saved?.ngVerdictCache||'')&&/sm15/.test(window.saved.ngVerdictCache),{},{timeout:10000});
  // Move to page 2 the way the site does: same document, new cards.
