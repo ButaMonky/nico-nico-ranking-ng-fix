@@ -6,7 +6,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.22
+// @version      161.24
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -210,7 +210,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.22'
+  var NRN_VERSION = '161.24'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -1133,7 +1133,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
   --nrn-ui-accent:#7fa9ee; --nrn-ui-accent-soft:#273650; --nrn-ui-ng:#ff9aa5; --nrn-ui-ng-soft:#3a2328; --nrn-ui-selfad:#ffb366;
   --nrn-ui-ok:#7dd99a; --nrn-ui-ok-soft:#203a29; --nrn-ui-shadow:0 10px 30px rgba(0,0,0,.5); --nrn-ui-toast:#0f1215; }
 .nrn-ui-icon { display:inline-flex; align-items:center; justify-content:center; flex:none; }
-.nrn-ui-pop { position:fixed; z-index:5999000; min-width:240px; max-width:min(440px, calc(100vw - 16px)); max-height:calc(100vh - 16px); overflow:auto;
+.nrn-ui-pop { position:fixed; z-index:5999000; min-width:240px; max-width:min(440px, calc(100vw - 16px)); max-height:calc(100vh - 16px); overflow:auto; overscroll-behavior:contain; box-sizing:border-box;
   background:var(--nrn-ui-bg); color:var(--nrn-ui-text); border:1px solid var(--nrn-ui-line); border-radius:10px; box-shadow:var(--nrn-ui-shadow);
   padding:6px 0; font-size:14px; line-height:1.5; font-family:inherit; text-align:left; }
 .nrn-ui-pop[hidden] { display:none; }
@@ -1186,14 +1186,28 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       const pop = h(doc, 'div', {class:'nrn-ui-pop', role:options.role || 'menu', 'data-nrn-ui':'pop'})
       pop.append(content)
       doc.body.append(pop)
+      // 画面に収まらないときは高さを詰めて中でスクロールする（下端が画面外に出ると下の項目が押せない）。
+      // 画面の大きさは clientWidth/Height（横スクロールバーの分を除く）。
       const place = () => {
-        const r = anchor.getBoundingClientRect(), w = pop.offsetWidth, ht = pop.offsetHeight
+        const view = doc.documentElement
+        const vw = view.clientWidth || win.innerWidth, vh = view.clientHeight || win.innerHeight
+        const scrolled = pop.scrollTop
+        pop.style.maxHeight = (vh - 16) + 'px'
+        const r = anchor.getBoundingClientRect(), w = pop.offsetWidth, full = pop.offsetHeight
         let left = options.alignRight ? r.right - w : r.left
-        left = Math.max(8, Math.min(left, win.innerWidth - w - 8))
-        let top = r.bottom + 6
-        if (top + ht > win.innerHeight - 8 && r.top - ht - 6 > 8) top = r.top - ht - 6
+        left = Math.max(8, Math.min(left, vw - w - 8))
+        const below = vh - 8 - (r.bottom + 6), above = r.top - 6 - 8
+        let top = r.bottom + 6, room = below
+        if (full > below) {
+          if (full <= above) { top = r.top - 6 - full; room = full }
+          else if (Math.max(below, above) < 200) { top = 8; room = vh - 16 } // どちらも狭い: 開いたボタンに重ねる
+          else if (above > below) { top = 8; room = above }
+        }
+        top = Math.max(8, Math.min(top, vh - 8 - Math.min(full, room)))
+        pop.style.maxHeight = Math.round(Math.min(room, vh - 8 - top)) + 'px'
         pop.style.left = Math.round(left) + 'px'
-        pop.style.top = Math.round(Math.max(8, top)) + 'px'
+        pop.style.top = Math.round(top) + 'px'
+        pop.scrollTop = scrolled
       }
       place()
       const items = () => [...pop.querySelectorAll('.nrn-ui-menuitem, input, .nrn-ui-link, button')].filter(el => !el.disabled && el.offsetParent !== null)
@@ -13808,8 +13822,7 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
   // ────────────────────────────────────────────────────────────
   // 【ファイル】src/ui/header-menu.js
   // 【役割】ヘッダー（検索欄の右）の「NG ○件 ▾」ボタンとそのメニュー。
-  //         隠した動画の表示、ルールごとの件数と「この分だけ見る」、最近追加したNGの取り消し、
-  //         この検索での一時停止、自動で補充、カードの情報、設定を開く。
+  //         隠した動画の表示、ルールごとの件数と「この分だけ見る」、この検索での一時停止、自動で補充、カードの情報、設定を開く。
   //         以前の設定バー（閲覧済み・投稿者の種類・NG動画を表示・全て開く/閉じる・設定）の代わり。
   // 【定義する名前】HeaderMenu
   // 【注意】中身の操作は NgActions / ScreenScope、部品は UiKit。ここは並べ方だけ。
@@ -13886,19 +13899,6 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
         if (counts.total && typeof NgOwnerList !== 'undefined') {
           box.append(UiKit.menuItem(doc, 'user', 'NGされた投稿者を見る', () => { close(); NgOwnerList.open(page, model) }, 'フォロワー数つき'))
         }
-        const recent = NgActions.recent(config).slice(0, 5)
-        if (recent.length) {
-          box.append(h('div', {class:'nrn-ui-sep'}), h('div', {class:'nrn-ui-caption', text:'最近追加したNG'}))
-          for (const entry of recent) {
-            const b = h('button', {type:'button', class:'nrn-ui-link', text:'取り消す'})
-            b.addEventListener('click', async () => {
-              await NgActions.undo(config, entry)
-              UiKit.toast(doc, NgActions.describe(entry) + 'のNGを取り消しました', [], 5000)
-              refresh()
-            })
-            box.append(h('div', {class:'nrn-hm-row'}, h('span', {text:NgActions.describe(entry)}), h('small', {text:ago(entry.at)}), b))
-          }
-        }
         box.append(h('div', {class:'nrn-ui-sep'}))
         if (ScreenScope.searchKey()) box.append(UiKit.switchRow(doc, 'この検索ではNGを使わない', null, off && ScreenScope.disabledSearches(config).some(e => e.key === ScreenScope.searchKey()),
           v => { ScreenScope.setSearchDisabled(config, v); render(); refresh() }))
@@ -13957,13 +13957,6 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
           if (config.ngPeekReason.value) config.ngPeekReason.value = null
         }
       }
-    }
-    function ago(at) {
-      const s = Math.max(0, (Date.now() - Number(at || 0)) / 1000)
-      if (s < 60) return 'いま'
-      if (s < 3600) return Math.floor(s / 60) + '分前'
-      if (s < 86400) return Math.floor(s / 3600) + '時間前'
-      return Math.floor(s / 86400) + '日前'
     }
     return {create}
   })()

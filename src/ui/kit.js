@@ -52,7 +52,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
   --nrn-ui-accent:#7fa9ee; --nrn-ui-accent-soft:#273650; --nrn-ui-ng:#ff9aa5; --nrn-ui-ng-soft:#3a2328; --nrn-ui-selfad:#ffb366;
   --nrn-ui-ok:#7dd99a; --nrn-ui-ok-soft:#203a29; --nrn-ui-shadow:0 10px 30px rgba(0,0,0,.5); --nrn-ui-toast:#0f1215; }
 .nrn-ui-icon { display:inline-flex; align-items:center; justify-content:center; flex:none; }
-.nrn-ui-pop { position:fixed; z-index:5999000; min-width:240px; max-width:min(440px, calc(100vw - 16px)); max-height:calc(100vh - 16px); overflow:auto;
+.nrn-ui-pop { position:fixed; z-index:5999000; min-width:240px; max-width:min(440px, calc(100vw - 16px)); max-height:calc(100vh - 16px); overflow:auto; overscroll-behavior:contain; box-sizing:border-box;
   background:var(--nrn-ui-bg); color:var(--nrn-ui-text); border:1px solid var(--nrn-ui-line); border-radius:10px; box-shadow:var(--nrn-ui-shadow);
   padding:6px 0; font-size:14px; line-height:1.5; font-family:inherit; text-align:left; }
 .nrn-ui-pop[hidden] { display:none; }
@@ -105,14 +105,28 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       const pop = h(doc, 'div', {class:'nrn-ui-pop', role:options.role || 'menu', 'data-nrn-ui':'pop'})
       pop.append(content)
       doc.body.append(pop)
+      // 画面に収まらないときは高さを詰めて中でスクロールする（下端が画面外に出ると下の項目が押せない）。
+      // 画面の大きさは clientWidth/Height（横スクロールバーの分を除く）。
       const place = () => {
-        const r = anchor.getBoundingClientRect(), w = pop.offsetWidth, ht = pop.offsetHeight
+        const view = doc.documentElement
+        const vw = view.clientWidth || win.innerWidth, vh = view.clientHeight || win.innerHeight
+        const scrolled = pop.scrollTop
+        pop.style.maxHeight = (vh - 16) + 'px'
+        const r = anchor.getBoundingClientRect(), w = pop.offsetWidth, full = pop.offsetHeight
         let left = options.alignRight ? r.right - w : r.left
-        left = Math.max(8, Math.min(left, win.innerWidth - w - 8))
-        let top = r.bottom + 6
-        if (top + ht > win.innerHeight - 8 && r.top - ht - 6 > 8) top = r.top - ht - 6
+        left = Math.max(8, Math.min(left, vw - w - 8))
+        const below = vh - 8 - (r.bottom + 6), above = r.top - 6 - 8
+        let top = r.bottom + 6, room = below
+        if (full > below) {
+          if (full <= above) { top = r.top - 6 - full; room = full }
+          else if (Math.max(below, above) < 200) { top = 8; room = vh - 16 } // どちらも狭い: 開いたボタンに重ねる
+          else if (above > below) { top = 8; room = above }
+        }
+        top = Math.max(8, Math.min(top, vh - 8 - Math.min(full, room)))
+        pop.style.maxHeight = Math.round(Math.min(room, vh - 8 - top)) + 'px'
         pop.style.left = Math.round(left) + 'px'
-        pop.style.top = Math.round(Math.max(8, top)) + 'px'
+        pop.style.top = Math.round(top) + 'px'
+        pop.scrollTop = scrolled
       }
       place()
       const items = () => [...pop.querySelectorAll('.nrn-ui-menuitem, input, .nrn-ui-link, button')].filter(el => !el.disabled && el.offsetParent !== null)

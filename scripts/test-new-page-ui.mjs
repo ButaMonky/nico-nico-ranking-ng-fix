@@ -127,6 +127,16 @@ assert.ok(peekKey,'peek reason set');
 await page.waitForFunction(()=>document.querySelectorAll('.nrn-is-ng:not(.nrn-hide) .nrn-cb-reason').length>0,{},{timeout:3000});
 await page.locator('.nrn-hm-row .nrn-ui-link',{hasText:'戻す'}).click();
 await page.waitForFunction(()=>window.__m.config.ngPeekReason.value===null);
+assert.equal(await page.getByText('最近追加したNG').count(),0,'no recent list in the menu');
+// 低い画面でもメニューは画面内に収まり、いちばん下の項目まで押せる
+const size=page.viewportSize();
+for(const height of [320,520]){
+  await page.setViewportSize({width:size.width,height});
+  const box=await page.locator('.nrn-ui-pop').evaluate(el=>{const r=el.getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:document.documentElement.clientHeight}});
+  assert.ok(box.top>=0&&box.bottom<=box.height,'menu fits '+height+': '+JSON.stringify(box));
+  await page.locator('.nrn-ui-menuitem',{hasText:'設定を開く'}).click({trial:true});
+}
+await page.setViewportSize(size);
 // この検索ではNGを使わない
 await page.locator('.nrn-ui-switchrow',{hasText:'この検索ではNGを使わない'}).locator('input').click();
 await page.waitForFunction(()=>document.querySelectorAll('.nrn-is-ng.nrn-hide').length===0);
