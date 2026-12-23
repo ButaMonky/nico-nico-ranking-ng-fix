@@ -25,6 +25,8 @@
   //   - そのNG設定を削除・変更したとき、グループごと削除（設定読み込み後に確定）
   //   - 通常の判定でNGでなくなった動画（タグ変更など）は、その1件を削除
   //   - 合計が上限を超えたとき、いちばん大きいグループの古い順に削除
+  // 「必ず表示」を変えても消さない。例外に当たり得る候補は CandidateFilter が
+  // 読み込み前に外さず、判定でNGでなければ上の通りその1件だけ消える。
   // 保存形式: {"v":2,"b":{"t:FOO":"sm1 sm2 so3", ...}}（IDだけを空白区切り）。
   var NgVerdictCache = (function() {
     const KEY = 'ngVerdictCache'
@@ -379,7 +381,12 @@
       if (read(ENABLED_KEY, true) === false || read('useGetThumbInfo', true) === false) return []
       const idx = indexFromRaw(read)
       const rows = []
-      for (const [key, ids] of parse(read(KEY, ''))) if (valid(key, idx)) ids.forEach((id, i) => rows.push([id, ids.length - i]))
+      // 「必ず表示」にした投稿者の分は、記憶に残っていても渡さない
+      const allowed = new Set()
+      for (const store of ['allowUserIds','allowChannelIds']) {
+        try { for (const v of JSON.parse(read(store, '[]'))) allowed.add('u:' + String(valueOf(v)).replace(/^ch/, '')) } catch (e) {}
+      }
+      for (const [key, ids] of parse(read(KEY, ''))) if (valid(key, idx) && !allowed.has(key)) ids.forEach((id, i) => rows.push([id, ids.length - i]))
       return rows.sort((a, b) => a[1] - b[1]).map(r => r[0])
     }
 
@@ -445,12 +452,9 @@
       for (const key of ['ngMovies','ngUserIds','ngChannelIds','ngUserNames','ngTags','ngLockedTags','ngTitles',
         'ngLockedTagCountEnabled','ngLockedTagCountThreshold','advancedNgRulesEnabled','advancedNgRulesJson',
         'ngMovieVisible','ngVerdictCacheEnabled','useGetThumbInfo','ruleMetaJson',
-        'allowUserIds','allowChannelIds','autoAllowSourcesJson','autoAllowDataJson']) {
+        'allowUserIds','allowChannelIds','allowTags','autoAllowSourcesJson','autoAllowDataJson']) {
         config[key]?.on?.('changed', settingsChanged)
       }
-      // 161.1: 例外（必ず表示）が変わったら、記憶したNGは信用できないので消す
-      // （補充の「読み込む前に除外」で、例外にした投稿者の動画まで飛ばさないため）。
-      for (const key of ['allowUserIds','allowChannelIds','allowTags']) config[key]?.on?.('changed', () => { clear().catch(() => {}) })
       ready.then(settingsChanged)
       return {enabled, ready}
     }
@@ -503,6 +507,20 @@
       stats.prefiltered++
       return 'verdictCache'
     }
+
+    // 161.27: 補充で読み込む前に外した動画も記憶する（カードにならないので track を通らない）
+    const remember = function(id, key, config) {
+      if (!config?.ngVerdictCacheEnabled?.value || !config.useGetThumbInfo?.value || !VIDEO_ID.test(id)) return false
+      const idx = indexFor(config)
+      if (!valid(key, idx) || valid(byId.get(id), idx)) return false
+      addId(id, key)
+      removedIds.delete(id)
+      if (early) early.hidden.add(id)
+      stats.learned++
+      schedulePersist()
+      return true
+    }
+    const has = id => byId.has(id)
 
     const clear = async function() {
       for (const key of buckets.keys()) droppedGroups.add(key)
@@ -557,7 +575,7 @@
 
     return {
       KEY, ENABLED_KEY, PREHIDE_ATTR, CSS, MAX_ENTRIES,
-      onSaved, sharedIds, scopedKeys, installEarly, attach, track, candidateReason, clear, stopEarly, groupSummary, countFor, countForRule, entries, forget, reasonLabel,
+      onSaved, sharedIds, remember, has, scopedKeys, installEarly, attach, track, candidateReason, clear, stopEarly, groupSummary, countFor, countForRule, entries, forget, reasonLabel,
       reasonOf, valid, indexFromConfig, indexFromRaw, parse, serialize, enforceCap, hash,
       get size() { return byId.size },
       get stats() { return Object.assign({size: byId.size, groups: buckets.size, earlyActive: Boolean(early)}, stats) },

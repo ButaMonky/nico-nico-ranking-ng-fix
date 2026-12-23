@@ -138,10 +138,23 @@
       const keys = NgVerdictCache.indexFromConfig(config).ruleIdToKey
       return rules.map(r => keys.get(r.id)).find(Boolean) || null
     }
+    // 再生数などの数字は変わるので、数字を見る組み合わせルールで外した分は記憶しない（毎回判定し直す）
+    const usesNumbers = node => Boolean(node && ((node.kind === 'condition' && MetadataReadiness.searchFields.includes(node.field))
+      || node.children?.some(usesNumbers)))
+    const lasting = function(key, config) {
+      if (!key.startsWith('r:')) return true
+      const map = NgVerdictCache.indexFromConfig(config).ruleIdToKey
+      return AdvancedNgRules.parse(config.advancedNgRulesJson.value).some(r => map.get(r.id) === key && !usesNumbers(r.expression))
+    }
     const rejected = function(item, config) {
-      if (!config[ENABLED_KEY]?.value || !VIDEO_ID.test(item?.id) || excluded.has(item.id) || excludedKnown.has(item.id)) return
+      if (!VIDEO_ID.test(item?.id)) return
+      const share = config[ENABLED_KEY]?.value && !excluded.has(item.id) && !excludedKnown.has(item.id)
+      const learn = !NgVerdictCache.has(item.id)
+      if (!share && !learn) return
       const key = reasonKey(item, config)
       if (!key) return
+      if (learn && lasting(key, config)) NgVerdictCache.remember(item.id, key, config)
+      if (!share) return
       excluded.set(item.id, key)
       unskipped.delete(item.id)
       schedule(BATCH_MS)

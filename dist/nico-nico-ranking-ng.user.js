@@ -6,7 +6,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.26
+// @version      161.27
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -210,7 +210,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.26'
+  var NRN_VERSION = '161.27'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -2616,6 +2616,8 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
   //   - そのNG設定を削除・変更したとき、グループごと削除（設定読み込み後に確定）
   //   - 通常の判定でNGでなくなった動画（タグ変更など）は、その1件を削除
   //   - 合計が上限を超えたとき、いちばん大きいグループの古い順に削除
+  // 「必ず表示」を変えても消さない。例外に当たり得る候補は CandidateFilter が
+  // 読み込み前に外さず、判定でNGでなければ上の通りその1件だけ消える。
   // 保存形式: {"v":2,"b":{"t:FOO":"sm1 sm2 so3", ...}}（IDだけを空白区切り）。
   var NgVerdictCache = (function() {
     const KEY = 'ngVerdictCache'
@@ -2970,7 +2972,12 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       if (read(ENABLED_KEY, true) === false || read('useGetThumbInfo', true) === false) return []
       const idx = indexFromRaw(read)
       const rows = []
-      for (const [key, ids] of parse(read(KEY, ''))) if (valid(key, idx)) ids.forEach((id, i) => rows.push([id, ids.length - i]))
+      // 「必ず表示」にした投稿者の分は、記憶に残っていても渡さない
+      const allowed = new Set()
+      for (const store of ['allowUserIds','allowChannelIds']) {
+        try { for (const v of JSON.parse(read(store, '[]'))) allowed.add('u:' + String(valueOf(v)).replace(/^ch/, '')) } catch (e) {}
+      }
+      for (const [key, ids] of parse(read(KEY, ''))) if (valid(key, idx) && !allowed.has(key)) ids.forEach((id, i) => rows.push([id, ids.length - i]))
       return rows.sort((a, b) => a[1] - b[1]).map(r => r[0])
     }
 
@@ -3036,12 +3043,9 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       for (const key of ['ngMovies','ngUserIds','ngChannelIds','ngUserNames','ngTags','ngLockedTags','ngTitles',
         'ngLockedTagCountEnabled','ngLockedTagCountThreshold','advancedNgRulesEnabled','advancedNgRulesJson',
         'ngMovieVisible','ngVerdictCacheEnabled','useGetThumbInfo','ruleMetaJson',
-        'allowUserIds','allowChannelIds','autoAllowSourcesJson','autoAllowDataJson']) {
+        'allowUserIds','allowChannelIds','allowTags','autoAllowSourcesJson','autoAllowDataJson']) {
         config[key]?.on?.('changed', settingsChanged)
       }
-      // 161.1: 例外（必ず表示）が変わったら、記憶したNGは信用できないので消す
-      // （補充の「読み込む前に除外」で、例外にした投稿者の動画まで飛ばさないため）。
-      for (const key of ['allowUserIds','allowChannelIds','allowTags']) config[key]?.on?.('changed', () => { clear().catch(() => {}) })
       ready.then(settingsChanged)
       return {enabled, ready}
     }
@@ -3094,6 +3098,20 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       stats.prefiltered++
       return 'verdictCache'
     }
+
+    // 161.27: 補充で読み込む前に外した動画も記憶する（カードにならないので track を通らない）
+    const remember = function(id, key, config) {
+      if (!config?.ngVerdictCacheEnabled?.value || !config.useGetThumbInfo?.value || !VIDEO_ID.test(id)) return false
+      const idx = indexFor(config)
+      if (!valid(key, idx) || valid(byId.get(id), idx)) return false
+      addId(id, key)
+      removedIds.delete(id)
+      if (early) early.hidden.add(id)
+      stats.learned++
+      schedulePersist()
+      return true
+    }
+    const has = id => byId.has(id)
 
     const clear = async function() {
       for (const key of buckets.keys()) droppedGroups.add(key)
@@ -3148,7 +3166,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
 
     return {
       KEY, ENABLED_KEY, PREHIDE_ATTR, CSS, MAX_ENTRIES,
-      onSaved, sharedIds, scopedKeys, installEarly, attach, track, candidateReason, clear, stopEarly, groupSummary, countFor, countForRule, entries, forget, reasonLabel,
+      onSaved, sharedIds, remember, has, scopedKeys, installEarly, attach, track, candidateReason, clear, stopEarly, groupSummary, countFor, countForRule, entries, forget, reasonLabel,
       reasonOf, valid, indexFromConfig, indexFromRaw, parse, serialize, enforceCap, hash,
       get size() { return byId.size },
       get stats() { return Object.assign({size: byId.size, groups: buckets.size, earlyActive: Boolean(early)}, stats) },
@@ -3998,10 +4016,23 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       const keys = NgVerdictCache.indexFromConfig(config).ruleIdToKey
       return rules.map(r => keys.get(r.id)).find(Boolean) || null
     }
+    // 再生数などの数字は変わるので、数字を見る組み合わせルールで外した分は記憶しない（毎回判定し直す）
+    const usesNumbers = node => Boolean(node && ((node.kind === 'condition' && MetadataReadiness.searchFields.includes(node.field))
+      || node.children?.some(usesNumbers)))
+    const lasting = function(key, config) {
+      if (!key.startsWith('r:')) return true
+      const map = NgVerdictCache.indexFromConfig(config).ruleIdToKey
+      return AdvancedNgRules.parse(config.advancedNgRulesJson.value).some(r => map.get(r.id) === key && !usesNumbers(r.expression))
+    }
     const rejected = function(item, config) {
-      if (!config[ENABLED_KEY]?.value || !VIDEO_ID.test(item?.id) || excluded.has(item.id) || excludedKnown.has(item.id)) return
+      if (!VIDEO_ID.test(item?.id)) return
+      const share = config[ENABLED_KEY]?.value && !excluded.has(item.id) && !excludedKnown.has(item.id)
+      const learn = !NgVerdictCache.has(item.id)
+      if (!share && !learn) return
       const key = reasonKey(item, config)
       if (!key) return
+      if (learn && lasting(key, config)) NgVerdictCache.remember(item.id, key, config)
+      if (!share) return
       excluded.set(item.id, key)
       unskipped.delete(item.id)
       schedule(BATCH_MS)
