@@ -18,6 +18,7 @@
     let cache = {raw:null, map:{}}
     const matcherCache = new Map()
     function bind(config) { bound = config; return config }
+    const boundConfig = () => bound
     function config(c) { return c || bound }
     function all(c) {
       c = config(c)
@@ -128,5 +129,5 @@
       return removed
     }
     function folders(c) { return [...new Set(Object.values(all(c)).map(m => m.folder).filter(Boolean))].sort() }
-    return {HIDE_STYLES, MATCH_MODES, bind, all, key, get, set, remove, appliesHere, hasScoped, isAllowRule, hideStyle, fold, matcher, validRegex, expire, folders}
+    return {HIDE_STYLES, MATCH_MODES, bind, bound:boundConfig, all, key, get, set, remove, appliesHere, hasScoped, isAllowRule, hideStyle, fold, matcher, validRegex, expire, folders}
   })()

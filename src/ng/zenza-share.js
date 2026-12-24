@@ -208,6 +208,8 @@
       }
     }
 
-    return {KEY, EVENT, ENABLED_KEY, ALLOWED_KEY, EXCLUDED_KEY, MAX, BATCH_MS, build, attach, track, rejected, flush}
+    const attached = () => io !== null
+
+    return {KEY, EVENT, ENABLED_KEY, ALLOWED_KEY, EXCLUDED_KEY, MAX, BATCH_MS, build, attach, attached, track, rejected, flush}
   })()
 
