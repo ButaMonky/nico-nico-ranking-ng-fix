@@ -258,7 +258,7 @@
         this.allowedBy = raw ? this._allowReason() : null
         var outOfScope = false
         if (raw && !this.allowedBy && typeof RuleMeta !== 'undefined' && typeof NgActions !== 'undefined' && RuleMeta.hasScoped(null)) {
-          outOfScope = !NgActions.reasonsOf(this).some(function(r) { return RuleMeta.appliesHere(null, r.key) })
+          outOfScope = !NgActions.reasonsOf(this).some(function(r) { return RuleMeta.appliesHere(null, r.key, this.screenLocation) }, this)
         }
         this.ngSuppressed = this.allowedBy ? 'allow' : outOfScope ? 'screen' : null
         this._ng = raw && !this.allowedBy && !outOfScope

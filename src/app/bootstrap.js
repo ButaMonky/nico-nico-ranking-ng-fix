@@ -17,6 +17,8 @@
         const refetched = SearchPage.is(location) && initialRead.status === 'missing' && initialSourceUrl === location.href
           ? SearchItemAdapter.refetch(initialSourceUrl, window) : null
         const config = new Config(gmGetValue(), gmSetValue())
+        // その場判定（zenza-judge.js）が、画面の設定の結び先を保つための目印
+        config._nrnPage = true
         await config.sync()
         config.watchOtherTabs(window, document)
         if (typeof nrnSetConsoleConfig === 'function') nrnSetConsoleConfig(config)
@@ -171,6 +173,9 @@
     var main = function() {
       setupSpaNavigationGuard()
       SearchItemAdapter.capture(document)
+      // ZenzaWatchからの判定の依頼は、どのページでも受ける（依頼が来るまで何もしない）
+      ZenzaJudge.attach(gmGetValue(), gmSetValue(), typeof unsafeWindow === 'undefined' ? window : unsafeWindow,
+        options => gmXmlHttpRequest()(options))
       // BRUSH-060: GM_getValue is synchronous, so cached NG cards can be
       // hidden as they are inserted, before the first paint. GM.getValue
       // (async only) managers skip this and still use the normal pipeline.

@@ -1017,8 +1017,8 @@
       <details class=card open>
         <summary>ZenzaWatch連携</summary>
         <div class=sectionBody>
-          <div class=hint data-keywords="ZenzaWatch ゼンザ 連携 共有">NGの動画ID（最大2万件）と、IDでNGにした投稿者・チャンネルのIDを、ニコニコのブラウザ内保存に書き出します。受け取りに対応したZenzaWatchが必要です。ニコニコのページ側のプログラムからも読める場所です。OFFにすると消します。</div>
-          <div class=row><label><input type=checkbox id=zenzaShareEnabled>NGリストをZenzaWatchへ渡す</label></div>
+          <div class=hint data-keywords="ZenzaWatch ゼンザ 連携 共有">NGの動画ID（最大2万件）と、IDでNGにした投稿者・チャンネルのIDを、ニコニコのブラウザ内保存に書き出します。ZenzaWatchの検索結果などは、頼まれたときにここでNG判定して返します（詳細の取得で通信します）。どちらも対応したZenzaWatchが必要です。ニコニコのページ側のプログラムからも読める場所です。OFFにすると書き出しを消し、判定もしません。</div>
+          <div class=row><label><input type=checkbox id=zenzaShareEnabled>NGリストをZenzaWatchへ渡す（その場の判定も）</label></div>
         </div>
       </details>
       <details class=card open>
