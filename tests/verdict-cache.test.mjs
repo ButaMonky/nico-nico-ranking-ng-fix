@@ -248,3 +248,14 @@ test('161.27: a video dropped before loading is remembered under a current setti
   assert.equal(C.candidateReason('sm1', cfg), 'verdictCache');
   assert.equal(C.remember('sm3', 't:FOO', config({tags:['foo'], enabled:false})), false);
 });
+
+test('a rule on changing values is remembered only for the day it was judged', () => {
+  let now = 20 * 86400000 + 5;
+  const rules = JSON.stringify([{id:'a', expression:{x:1}}]);
+  const C = load({Date:{now:() => now}, AdvancedNgRules:{...AdvancedNgRules, isVolatile:() => true}});
+  const key = C.indexFromConfig(config({rules})).ruleIdToKey.get('a');
+  assert.match(key, /^r:[0-9a-z]+@20$/);
+  assert.equal(C.valid(key, C.indexFromConfig(config({rules}))), true);
+  now += 86400000;
+  assert.equal(C.valid(key, C.indexFromConfig(config({rules}))), false);
+});

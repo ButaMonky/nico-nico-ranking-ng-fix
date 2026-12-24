@@ -13,7 +13,7 @@
     const ruleFields = {
       contributorId:'ownerId', userId:'ownerId', channelId:'ownerId', contributorName:'ownerName',
       tag:'tags', tagCount:'tags', lockedTag:'lockedTags', lockedTagCount:'lockedTags', description:'description', genre:'tags',
-      selfAdIdMatch:'ownerId', selfAdNameMatch:'ownerName', ownerDeleted:'ownerVisibility'
+      selfAdIdMatch:'ownerId', selfAdNameMatch:'ownerName', ownerDeleted:'ownerVisibility', followerCount:'ownerId', ownerVideoCount:'ownerId'
     }
     const settings = ['ngMovies','ngTitles','ngUserIds','ngChannelIds','ngUserNames','ngTags','ngLockedTags',
       'ngLockedTagCountEnabled','advancedNgRulesEnabled','advancedNgRulesJson',

@@ -25,7 +25,7 @@ await page.evaluate(()=>{
   if(id==='sm16'||id.startsWith('sm9')){o.onload({status:503,statusText:'x',responseText:''});return;}
   const lock=id==='sm12'?3:1;
   const tg=['淫夢','a','b'].map((t,i)=>'<tag'+(i<lock?' lock="1"':'')+'>'+t+'</tag>').join('');
-  o.onload({status:200,responseText:'<?xml version="1.0"?><nicovideo_thumb_response status="ok"><thumb><video_id>'+id+'</video_id><title>t</title><description>d</description><tags>'+tg+'</tags><user_id>'+(id==='sm15'?5:1)+'</user_id><user_nickname>n</user_nickname></thumb></nicovideo_thumb_response>'});
+  o.onload({status:200,responseText:'<?xml version="1.0"?><nicovideo_thumb_response status="ok"><thumb><video_id>'+id+'</video_id><title>t</title><description>d</description><tags>'+tg+'</tags><user_id>'+(id==='sm15'?5:id==='sm700'?901:id==='sm701'?902:1)+'</user_id><user_nickname>n</user_nickname></thumb></nicovideo_thumb_response>'});
  },20); return {abort(){}};};
  window.__events=0; addEventListener('nrn-share-ng-updated',()=>window.__events++);
  window.__out=[]; for(const t of ['nrn-judge-result','nrn-judge-ready']) addEventListener(t,e=>window.__out.push([t,JSON.parse(e.detail)]));
@@ -88,6 +88,17 @@ const early=await page.evaluate(()=>{const send=(requestId,id)=>dispatchEvent(ne
  window.__out=[]; send('a1','sm600'); send('a2','sm601'); return window.__out.map(([,d])=>[d.requestId,d.done]);});
 assert.deepEqual(early,[['a1',false],['a2',false]]);
 await answer('a1'); await answer('a2');
+
+// 投稿者のフォロワー数を使う組み合わせは、調べ終わってから決める
+await page.evaluate(()=>{
+ window.__m.set('advancedNgRulesJson',JSON.stringify([{id:'f',name:'few followers',enabled:true,expression:{kind:'condition',field:'followerCount',operator:'lte',value:10,not:false}}]));
+ window.fetch=async url=>{await new Promise(r=>setTimeout(r,300));const few=String(url).includes('901');
+  return new Response(JSON.stringify({meta:{status:200},data:{user:{followerCount:few?1:500,nickname:'n'}}}),{status:200});};
+});
+await send('f1',[{id:'sm700',title:'a',userId:'901'},{id:'sm701',title:'a',userId:'902'}]);
+r=await answer('f1');
+assert.deepEqual(r.ng,['sm700']);
+assert.deepEqual(r.ok,['sm701']);
 
 // 共有がOFFなら判定しない
 await page.evaluate(()=>window.__m.set('zenzaShareEnabled',false));

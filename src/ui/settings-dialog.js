@@ -374,6 +374,9 @@
           if (operator === 'eq') return '動画IDが完全一致（=）'
           if (operator === 'neq') return '動画IDが完全一致しない（≠）'
         }
+        if (field === 'registeredAt') {
+          return {gte:'この日以降', lte:'この日以前', withinDays:'何日以内（今から）', olderDays:'何日より前（今から）'}[operator] || operator
+        }
         if (field === 'ownerDeleted') {
           if (operator === 'isTrue') return '削除されている'
           if (operator === 'isFalse') return '残っている'
@@ -428,6 +431,11 @@
             && operator === 'neq')
           return '文字列全体が完全一致しない場合に一致します。'
 
+        if (field === 'followerCount') return '投稿者のフォロワー数で判定します。必要な動画の投稿者だけ調べ、1日保存します。チャンネル・退会・取得できないときは判定保留で、このルールではNGにしません。フォロワーは水増しもできる点に注意してください。'
+        if (field === 'ownerVideoCount') return '投稿者が公開している動画の本数で判定します。必要な動画の投稿者だけ調べ、1日保存します。チャンネル・退会・取得できないときは判定保留で、このルールではNGにしません。'
+        if (field === 'commentRate' || field === 'likeRate') return '再生数に対する割合（%）で判定します。再生が少ない動画は割合が大きくぶれるので、「再生数が○以上」と組み合わせるのがおすすめです。再生0は判定保留です。キーワード検索とタグ検索の画面で使えます。'
+        if (field === 'registeredAt') return '動画の投稿日時（日本時間）で判定します。日付はその日を含みます。キーワード検索とタグ検索の画面で使えます。'
+        if (field === 'userId' && ['gt','gte','lt','lte'].includes(operator)) return 'ユーザーIDの数字はアカウントを作った順です。たとえば「以上」にすると、その番号より後に作られた新しいアカウントに一致します。'
         if (field === 'ownerDeleted') {
           return (operator === 'isTrue' ? '投稿者のアカウントが削除されている' : '投稿者のアカウントが残っている')
             + '場合に一致します。このルールを使うと、投稿者が非公開・取得できない動画はアカウントの有無を確かめます。確かめられないときは保留します。'

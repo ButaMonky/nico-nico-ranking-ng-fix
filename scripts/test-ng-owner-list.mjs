@@ -8,14 +8,14 @@ const require = createRequire(import.meta.url);
 const {chromium} = require(process.env.NRN_PLAYWRIGHT || 'playwright');
 await build();
 const source = await readFile(output, 'utf8');
-const videos = {sm1:['11', '投稿者A'], sm2:['22', '投稿者B'], sm3:['11', '投稿者A'], sm4:['33', '投稿者C']};
+const videos = {sm1:['11', '投稿者A'], sm2:['22', '投稿者B'], sm3:['11', '投稿者A'], sm4:['33', '']};   // 33 は退会して名前も無い。名前は広告情報にだけ残る
 const card = id => `<div data-decoration-video-id="${id}" data-anchor-area="main"><a data-anchor-area="main" href="/watch/${id}">NG対象の動画 ${id}</a><p class="ff_metaNumber"><span>9.8万</span></p></div>`;
-const xml = id => `<nicovideo_thumb_response status="ok"><thumb><video_id>${id}</video_id><title>NG対象の動画 ${id}</title><description>d</description><view_counter>1</view_counter><comment_num>1</comment_num><mylist_counter>1</mylist_counter><length>1:00</length><user_id>${videos[id][0]}</user_id><user_nickname>${videos[id][1]}</user_nickname><tags><tag>A</tag></tags></thumb></nicovideo_thumb_response>`;
+const xml = id => `<nicovideo_thumb_response status="ok"><thumb><video_id>${id}</video_id><title>NG対象の動画 ${id}</title><description>d</description><view_counter>1</view_counter><comment_num>1</comment_num><mylist_counter>1</mylist_counter><length>1:00</length><user_id>${videos[id][0]}</user_id>${videos[id][1] ? `<user_nickname>${videos[id][1]}</user_nickname>` : ''}<tags><tag>A</tag></tags></thumb></nicovideo_thumb_response>`;
 const followers = {11:5, 22:12345};   // 33 は退会（404）
 const browser = await chromium.launch({headless:true, executablePath:process.env.NRN_BROWSER});
 try {
   const page = await browser.newPage({viewport:{width:1000, height:700}});
-  const errors = [], asked = [];
+  const errors = [], asked = [], named = [];
   page.on('pageerror', e => errors.push(e.message));
   const html = `<!doctype html><meta charset="utf-8"><header><form role="search"><input type="search"></form></header><main aria-label="nicovideo-content"><section>${Object.keys(videos).map(card).join('')}</section></main>`;
   await page.route('**/*', r => r.fulfill({contentType:'text/html; charset=utf-8', body:html}));
@@ -28,6 +28,14 @@ try {
     if (r.request().method() === 'OPTIONS') return r.fulfill({status:204, headers});
     if (!(id in followers)) return r.fulfill({status:404, headers, body:'{}'});
     return r.fulfill({headers, contentType:'application/json', body:JSON.stringify({data:{user:{followerCount:followers[id], nickname:'n' + id, icons:{small:'https://secure-dcdn.cdn.nimg.jp/fixture/' + id + '.png'}}}})});
+  });
+  await page.route('https://api.nicoad.nicovideo.jp/v1/contents/video/*', r => {
+    const id = r.request().url().split('/').pop();
+    named.push(id);
+    // カード側の名前の補完には記録なしと答え、一覧が自分で取り直すことを確かめる
+    if (named.length === 1) return r.fulfill({status:404, headers:{'access-control-allow-origin':'*'}, body:'{}'});
+    return r.fulfill({headers:{'access-control-allow-origin':'*'}, contentType:'application/json',
+      body:JSON.stringify({meta:{status:200}, data:{id, ownerId:Number(videos[id][0]), ownerName:'投稿者C'}})});
   });
   await page.addInitScript(xmls => {
     const settings = {ngTitles:'["NG対象"]'};
@@ -52,6 +60,8 @@ try {
   await page.locator('#nrn-header-ng-menu').click();
   await page.getByRole('menuitem', {name:/NGされた投稿者を見る/}).click();
   await page.waitForFunction(() => document.querySelectorAll('.nrn-ol-followers')[0]?.textContent.includes('12,345'));
+  await page.waitForFunction(() => [...document.querySelectorAll('.nrn-ol-name')].at(-1)?.textContent === '投稿者C');
+  assert.deepEqual(named, ['sm4', 'sm4']);
   const names = await page.locator('.nrn-ol-name').allTextContents();
   assert.deepEqual(names, ['投稿者B', '投稿者A', '投稿者C']);
   assert.equal(await page.getByRole('button', {name:/並べ替え/}).count(), 0);
@@ -118,6 +128,8 @@ try {
   await press('投稿者Bの警告を今後は表示しない');
   await quiet();
   // 開き直しても取り直さない
+  await page.waitForTimeout(1200);
+  assert.match(await page.evaluate(() => JSON.parse(sessionStorage.getItem('gm')).followerCache), /"33":\[null,"投稿者C","",[0-9]+,1\]/);
   const count = asked.length;
   await page.keyboard.press('Escape');
   await page.locator('#nrn-header-ng-menu').click();

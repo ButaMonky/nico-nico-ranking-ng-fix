@@ -75,6 +75,9 @@
     const judge = async function(job, reply) {
       if (!await enabled()) { reply.finish({error:'disabled'}); return }
       const config = await loadConfig()
+      // 投稿者の調べ結果の控え（1日）。画面を開いていないページでも使い回す
+      NgOwnerList.attach(io.rawGet, io.rawSet)
+      OwnerCheck.attach(io.rawGet, io.rawSet)
       if (job.cancelled) return
       const loc = job.kind ? {pathname:'/' + job.kind + '/' + encodeURIComponent(job.query), search:''} : null
       if (loc && typeof ScreenScope !== 'undefined' && !ScreenScope.ngEnabled(config, loc)) {
@@ -118,6 +121,8 @@
       // 'ng' / 'ok' / null（まだ分からない）
       const verdict = function(movie) {
         const tagsUnknown = movie.metadata.tags !== 'known'
+        // 投稿者のフォロワー数や動画の本数を調べている間は決めない
+        if (movie._nrnOwnerStatPending) return null
         if (movie.allowedBy) return 'ok'
         if (movie.ng) {
           // 「必ず表示」のタグや組み合わせは、詳細が分かるまで決めない
@@ -201,7 +206,12 @@
       if (job.cancelled) return
 
       // 3) 残りは詳細を1件ずつ
-      if (pending.length) await job.abortable(fetchDetails(job, pending, config, {applyDetail, applyError, settle, reply}))
+      if (pending.length && useDetail) await job.abortable(fetchDetails(job, pending, config, {applyDetail, applyError, settle, reply}))
+      else for (const movie of pending) {
+        await job.abortable(OwnerCheck.settle(movie))
+        if (job.cancelled) return
+        if (!settle(movie)) reply.add('unknown', movie.id)
+      }
       if (job.cancelled) return
       if (learned && !ZenzaShare.attached()) ZenzaShare.attach(config, io.rawGet, io.rawSet, io.win)
       reply.finish()
@@ -229,7 +239,10 @@
       return new Promise(resolve => {
         const waiting = new Map()
         let failures = 0, source = null
-        const done = function(movie) {
+        const done = async function(movie) {
+          // 投稿者を調べる条件があるときは、結果が出てから決める
+          await OwnerCheck.settle(movie)
+          if (job.cancelled || !waiting.has(movie.id)) return
           waiting.delete(movie.id)
           if (!use.settle(movie)) use.reply.add('unknown', movie.id)
           if (!waiting.size) stop()
@@ -237,11 +250,12 @@
         const stop = function() { source?.dispose(); source = null; job.stop = null; resolve(true) }
         const now = Date.now()
         for (const movie of movies) waiting.set(movie.id, movie)
+        const toFetch = []
         for (const movie of movies) {
           const cached = details.get(movie.id)
           if (cached && now - cached.at <= DETAIL_TTL) { use.applyDetail({...cached.info}); done(movie) }
+          else toFetch.push(movie.id)
         }
-        if (!waiting.size) { resolve(true); return }
         source = new ThumbInfo(io.request, Math.min(CONCURRENCY, Number(config.thumbInfoConcurrency.value) || CONCURRENCY))
         job.stop = stop
         source.on('completed', function(info) {
@@ -268,7 +282,7 @@
           use.applyError(result)
           done(movie)
         })
-        source.request([...waiting.keys()])
+        source.request(toFetch)
       })
     }
 

@@ -21,7 +21,10 @@
       ['同じ投稿者の連続投稿を絞る', () => group('AND', [condition('pageContributorCount','gte',5), condition('title','contains','実況')])],
       // BRUSH-074: limit a rule to where you are.
       ['ランキングでは使わない', () => group('AND', [condition('lockedTagCount','gte',11), condition('pageKind','neq','ranking')])],
-      ['このタグを検索しているときだけ使う', () => group('AND', [condition('title','contains',''), condition('searchText','eq','')])]
+      ['このタグを検索しているときだけ使う', () => group('AND', [condition('title','contains',''), condition('searchText','eq','')])],
+      // 161.34: 自衛でタグを全部ロックしている投稿者を巻き込まない
+      ['タグロックが多い（フォロワー50人以上は除く）', () => group('AND', [condition('lockedTagCount','gte',11), condition('followerCount','lt',50)])],
+      ['タグロックが多い（フォロワー50人以上か古いアカウントは除く）', () => group('AND', [condition('lockedTagCount','gte',11), condition('followerCount','lt',50), condition('userId','gt',100000000)])]
     ]
     const fieldGroups = [
       ['内容', ['title','tag','lockedTag','description','movieId','genre']],
@@ -29,8 +32,8 @@
       ['見ている画面・検索', ['pageKind','searchText']],
       ['個数', ['lockedTagCount','tagCount','pageContributorCount']],
       // BRUSH-037: search-page numbers. Unknown numbers are never treated as 0.
-      ['再生・反応数', ['viewCount','likeCount','commentCount','mylistCount','durationSeconds']],
-      ['投稿者', ['contributorName','userId','channelId','contributorId','ownerDeleted']],
+      ['再生・反応数・投稿日時', ['viewCount','likeCount','commentCount','mylistCount','commentRate','likeRate','durationSeconds','registeredAt']],
+      ['投稿者', ['followerCount','ownerVideoCount','userId','contributorName','channelId','contributorId','ownerDeleted']],
       ['広告', ['selfAdIdMatch','selfAdNameMatch']]
     ]
     const validate = rules => {
@@ -47,8 +50,16 @@
         if (!AdvancedNgRules.OP_META[node.operator].needsValue) return
         const value = String(node.value ?? '').trim()
         if (!value) { errors.push(path + '：値を入力してください。'); return }
+        if (meta.type === 'date' && (node.operator === 'gte' || node.operator === 'lte')) {
+          if (AdvancedNgRules.dateStart(node.value) === null) errors.push(path + '：日付を選んでください。')
+          return
+        }
+        if (meta.type === 'percent') {
+          if (AdvancedNgRules.percentThreshold(node.value) === null) errors.push(path + '：0以上の数字を入力してください（例：0.5）。')
+          return
+        }
         // Counts and seconds: digits only. '1e3', '1.5', '-1' are not rounded.
-        if (meta.metadata) {
+        if (meta.metadata || meta.strict || meta.type === 'date') {
           if (AdvancedNgRules.numericThreshold(node.value) === null)
             errors.push(path + '：0以上の整数を数字だけで入力してください（小数・負の数・1e3 のような書き方は使えません）。')
           return
@@ -105,7 +116,7 @@
       let liveSamples = [], sampleMode = 'manual'
       const sample = {id:'sm12345678', title:'ゲーム実況 第1回', description:'', thumbInfoDone:true,
         error:{type:'NO_ERROR'}, tags:[{name:'ゲーム',lock:true}], contributor:{type:'user',id:12345,name:'投稿者'}, pageContributorCount:1,
-        viewCount:null, likeCount:null, commentCount:null, mylistCount:null, durationSeconds:null}
+        viewCount:null, likeCount:null, commentCount:null, mylistCount:null, durationSeconds:null, registeredAtMs:null, ownerFollowers:null, ownerVideoCount:null}
       const el = (tag, text, cls) => { const e = doc.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e }
       const button = (text, fn, cls) => { const e = el('button',text,cls); e.type='button'; e.addEventListener('click',fn); return e }
       const labeled = (text, input) => { const label=el('label',null,'re-label'); label.append(el('span',text),input); return label }
@@ -174,6 +185,9 @@
         const label=AdvancedNgRules.FIELD_META[key].label
         testFields.append(labeled(label+'（空欄＝不明）',input('試す'+label,'',v=>{sample[key]=v.trim()===''?null:AdvancedNgRules.numericThreshold(v);runPreview()},'number')))
       }
+      testFields.append(labeled('投稿者のフォロワー数（空欄＝不明）',input('試すフォロワー数','',v=>{sample.ownerFollowers=v.trim()===''?null:AdvancedNgRules.numericThreshold(v);runPreview()},'number')))
+      testFields.append(labeled('投稿者の動画の本数（空欄＝不明）',input('試す動画の本数','',v=>{sample.ownerVideoCount=v.trim()===''?null:AdvancedNgRules.numericThreshold(v);runPreview()},'number')))
+      testFields.append(labeled('投稿日（空欄＝不明）',input('試す投稿日','',v=>{const start=AdvancedNgRules.dateStart(v);sample.registeredAtMs=start===null?null:start+12*3600000;runPreview()},'date')))
       testFields.append(labeled('詳細情報',select('試す詳細情報',[['ready','取得済み'],['pending','未取得（判定保留を確認）'],['failed','取得失敗（判定保留を確認）']],'ready',v=>{sample.thumbInfoDone=v!=='pending';sample.error={type:v==='failed'?'NETWORK':'NO_ERROR'};runPreview()})))
       testFields.append(labeled('動画ID',input('試す動画ID',sample.id,v=>{sample.id=v;runPreview()})))
       testFields.append(labeled('説明文',input('試す説明文','',v=>{sample.description=v;runPreview()})))
@@ -222,6 +236,9 @@
           const enabled=el('input');enabled.type='checkbox';enabled.checked=rule.enabled;enabled.addEventListener('change',()=>change(()=>{rule.enabled=enabled.checked}))
           const head=el('div',null,'re-tools');head.append(labeled('このルールを使う',enabled),button('ルールを複製',()=>change(()=>{const copy=clone(rule);copy.id=id();copy.name+=' のコピー';copy.enabled=false;draft.splice(selected+1,0,copy);selected++})),button('ルールを削除',()=>change(()=>{draft.splice(selected,1)}),'danger'))
           detail.append(labeled('ルール名',name),head,el('p','複数のルールは、どれか1つに一致すればNGになります。新しいルールと複製は休止で追加されます。','hint'),el('div',null,'re-summary'))
+          const uses=field=>AdvancedNgRules.usesField(rule.expression,field)
+          if((uses('followerCount')||uses('ownerVideoCount'))&&uses('lockedTagCount')&&config.ngLockedTagCountEnabled.value)
+            detail.append(el('p','注意：単独の設定「🔒 タグロックが'+config.ngLockedTagCountThreshold.value+'個以上ならNG」がオンです。オンのままだと、フォロワーが多い投稿者もそちらでNGになります。除きたいときは、そのチェックを外してください。','re-errors re-lock-note'))
           detail.append(renderNode(rule.expression,null,0,0))
           detail.append(button('例外を追加（このルールから除く）',()=>change(()=>{rule.expression=group('AND',[rule.expression,group('OR',[condition('tag','contains','')],true)])})))
           detail.append(el('p','例外はこのルールだけに作用します。別ルールや単独NGで一致した動画は表示に戻りません。','hint'))
@@ -244,18 +261,23 @@
         } else {
           const fields=el('select');fields.setAttribute('aria-label','条件の項目')
           for(const [label,keys] of fieldGroups){const opt=el('optgroup');opt.label=label;for(const key of keys){const o=el('option',AdvancedNgRules.FIELD_META[key].label);o.value=key;opt.append(o)}fields.append(opt)}
-          fields.value=node.field;fields.addEventListener('change',()=>change(()=>{const f=fields.value;node.field=f;node.operator=AdvancedNgRules.FIELD_META[f].operators.includes('gte')?'gte':AdvancedNgRules.FIELD_META[f].operators[0];node.value=f==='lockedTagCount'?11:AdvancedNgRules.FIELD_META[f].type==='number'?1:''}))
+          fields.value=node.field;fields.addEventListener('change',()=>change(()=>{const f=fields.value;node.field=f;node.operator=AdvancedNgRules.FIELD_META[f].operators.includes('gte')?'gte':AdvancedNgRules.FIELD_META[f].operators[0];node.value=f==='lockedTagCount'?11:f==='followerCount'?50:f==='ownerVideoCount'?100:AdvancedNgRules.FIELD_META[f].type==='number'?1:''}))
           box.append(labeled('何を',fields))
-          box.append(labeled('どう比べる',select('条件の比較方法',AdvancedNgRules.FIELD_META[node.field].operators.map(o=>[o,friendly(node.field,o)]),node.operator,v=>change(()=>{node.operator=v}))))
+          box.append(labeled('どう比べる',select('条件の比較方法',AdvancedNgRules.FIELD_META[node.field].operators.map(o=>[o,friendly(node.field,o)]),node.operator,v=>change(()=>{
+            const days=op=>op==='withinDays'||op==='olderDays'
+            if(node.field==='registeredAt'&&days(node.operator)!==days(v))node.value=days(v)?7:''
+            node.operator=v}))))
           if(AdvancedNgRules.OP_META[node.operator].needsValue && AdvancedNgRules.FIELD_META[node.field].type==='enum') {
             // BRUSH-074: fixed choices (screen kind, genre) are picked, not typed.
             const opts=AdvancedNgRules.FIELD_META[node.field].options
             if(!opts.some(o=>o[0]===node.value))node.value=opts[0][0]
             box.append(labeled('値',select('条件の値',opts,node.value,v=>change(()=>{node.value=v},false))))
           } else if(AdvancedNgRules.OP_META[node.operator].needsValue) {
-            const numeric=['number','numberOrMissing'].includes(AdvancedNgRules.FIELD_META[node.field].type)
-            const value=input('条件の値',node.value??'',v=>change(()=>{node.value=v},false),numeric?'number':'text')
-            value.placeholder=numeric?(node.field==='durationSeconds'?'秒数を入力':'数を入力'):'例：実況';if(numeric){value.step='1';value.min=AdvancedNgRules.FIELD_META[node.field].type==='numberOrMissing'||node.field==='pageContributorCount'?'1':'0'}
+            const date=AdvancedNgRules.FIELD_META[node.field].type==='date'
+            const percent=AdvancedNgRules.FIELD_META[node.field].type==='percent'
+            const numeric=percent||['number','numberOrMissing'].includes(AdvancedNgRules.FIELD_META[node.field].type)||(date&&(node.operator==='withinDays'||node.operator==='olderDays'))
+            const value=input('条件の値',node.value??'',v=>change(()=>{node.value=v},false),numeric?'number':date?'date':'text')
+            value.placeholder=numeric?(node.field==='durationSeconds'?'秒数を入力':date?'日数を入力':percent?'%を入力（例：0.5）':'数を入力'):'例：実況';if(numeric){value.step=percent?'any':'1';value.min=AdvancedNgRules.FIELD_META[node.field].type==='numberOrMissing'||node.field==='pageContributorCount'?'1':'0'}
             box.append(labeled('値',value))
           }
           const help=numericHelp(node.field,node.operator)||(dialog._operatorHelpText(node.field,node.operator)+(node.field==='pageContributorCount'?' 広告を除く元の1ページごとに数えます。投稿者不明があるページは保留します。':''))

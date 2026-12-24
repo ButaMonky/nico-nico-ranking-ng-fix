@@ -6,7 +6,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.35
+// @version      161.37
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -210,7 +210,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.35'
+  var NRN_VERSION = '161.37'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -1836,7 +1836,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
     const ruleFields = {
       contributorId:'ownerId', userId:'ownerId', channelId:'ownerId', contributorName:'ownerName',
       tag:'tags', tagCount:'tags', lockedTag:'lockedTags', lockedTagCount:'lockedTags', description:'description', genre:'tags',
-      selfAdIdMatch:'ownerId', selfAdNameMatch:'ownerName', ownerDeleted:'ownerVisibility'
+      selfAdIdMatch:'ownerId', selfAdNameMatch:'ownerName', ownerDeleted:'ownerVisibility', followerCount:'ownerId', ownerVideoCount:'ownerId'
     }
     const settings = ['ngMovies','ngTitles','ngUserIds','ngChannelIds','ngUserNames','ngTags','ngLockedTags',
       'ngLockedTagCountEnabled','advancedNgRulesEnabled','advancedNgRulesJson',
@@ -2116,7 +2116,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         operators:['eq','neq','gt','gte','lt','lte','exists','notExists']
       },
       userId: {
-        label:'ユーザーID', type:'numberOrMissing',
+        label:'ユーザーID（大きいほど新しいアカウント）', type:'numberOrMissing',
         operators:['eq','neq','gt','gte','lt','lte','exists','notExists']
       },
       channelId: {
@@ -2130,6 +2130,29 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       movieId: {
         label:'動画ID', type:'text',
         operators:['contains','notContains','eq','neq']
+      },
+      // 161.34: 投稿者（ユーザー）のフォロワー数。follower-check.js が必要なときだけ調べる。
+      followerCount: {
+        label:'投稿者のフォロワー数', type:'number', strict:true,
+        operators:['gt','gte','lt','lte','eq','neq']
+      },
+      ownerVideoCount: {
+        label:'投稿者の動画の本数', type:'number', strict:true,
+        operators:['gt','gte','lt','lte','eq','neq']
+      },
+      // 161.34: 再生数に対する割合（%）。再生0は割合を出せないので保留
+      commentRate: {
+        label:'コメント率（コメント数÷再生数 %）', type:'percent',
+        operators:['gt','gte','lt','lte']
+      },
+      likeRate: {
+        label:'いいね率（いいね数÷再生数 %）', type:'percent',
+        operators:['gt','gte','lt','lte']
+      },
+      // 161.34: 日付（日本時間）か、今から何日かで比べる
+      registeredAt: {
+        label:'投稿日時', type:'date',
+        operators:['gte','lte','withinDays','olderDays']
       },
       // BRUSH-016: counts and duration observed from search / server data.
       // 0 is a known value; a missing value stays undecided (never 0).
@@ -2178,6 +2201,29 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         operators:['contains','notContains','eq','neq']
       }
     }
+    var DAY_MS = 86400000
+    var CHANGING_FIELDS = ['followerCount','ownerVideoCount','commentRate','likeRate','viewCount','likeCount','commentCount','mylistCount']
+    // 161.34: 時間がたつと結果が変わり得る条件。NG記憶を1日で切る。
+    var isVolatile = function(node) {
+      return Boolean(node && ((node.kind === 'condition' && (CHANGING_FIELDS.includes(node.field)
+          || (node.field === 'registeredAt' && node.operator === 'withinDays')))
+        || (Array.isArray(node.children) && node.children.some(isVolatile))))
+    }
+    var usesField = function(node, field) {
+      return Boolean(node && ((node.kind === 'condition' && node.field === field)
+        || (Array.isArray(node.children) && node.children.some(function(c) { return usesField(c, field) }))))
+    }
+    // 'YYYY-MM-DD' を日本時間のその日の0時にする。実在しない日付は null
+    var percentThreshold = function(value) {
+      var text = String(value == null ? '' : value).trim()
+      return /^\d+(\.\d+)?$/.test(text) ? Number(text) : null
+    }
+    var dateStart = function(value) {
+      var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value == null ? '' : value).trim())
+      if (!m) return null
+      var ms = Date.UTC(+m[1], +m[2] - 1, +m[3])
+      return new Date(ms).toISOString().slice(0, 10) === m[0] ? ms - 9 * 3600000 : null
+    }
     var usesContext = function(node) {
       return Boolean(node && ((node.kind === 'condition' && FIELD_META[node.field] && FIELD_META[node.field].context)
         || (Array.isArray(node.children) && node.children.some(usesContext))))
@@ -2194,6 +2240,8 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       notContains:{label:'含まない', needsValue:true},
       exists:{label:'存在する', needsValue:false},
       notExists:{label:'存在しない', needsValue:false},
+      withinDays:{label:'日以内', needsValue:true},
+      olderDays:{label:'日より前', needsValue:true},
       isTrue:{label:'一致する', needsValue:false},
       isFalse:{label:'一致しない', needsValue:false}
     }
@@ -2335,6 +2383,25 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         return known && Number.isSafeInteger(count) && count >= 0 ? count : {__notReady:true}
       }
 
+      // 161.34: チャンネル・退会・取得できないときは分からないまま（NGにしない）
+      if (field === 'followerCount' || field === 'ownerVideoCount') {
+        var key = field === 'followerCount' ? 'ownerFollowers' : 'ownerVideoCount'
+        var checked = field === 'followerCount' ? movie._nrnFollowersOwner : movie._nrnVideoCountOwner
+        var owner = usableContributor(movie)
+        var stale = checked != null && (!owner || checked !== String(owner.id))
+        return !stale && (!owner || owner.type === 'user') && Number.isSafeInteger(movie[key]) && movie[key] >= 0
+          ? movie[key] : {__notReady:true}
+      }
+      if (field === 'commentRate' || field === 'likeRate') {
+        var part = fieldValue(movie, field === 'commentRate' ? 'commentCount' : 'likeCount')
+        var views = fieldValue(movie, 'viewCount')
+        return typeof part === 'number' && typeof views === 'number' && views > 0 ? part * 100 / views : {__notReady:true}
+      }
+      if (field === 'registeredAt') {
+        var dated = movie.metadata ? movie.metadata.registeredAtMs === 'known' : true
+        return dated && Number.isFinite(movie.registeredAtMs) ? movie.registeredAtMs : {__notReady:true}
+      }
+
       // 161.10: 投稿者のアカウントが削除されているか。詳細や検索結果で投稿者が
       // 公開されていれば「残っている」。非公開・不明は account-status.js の確認待ち。
       if (field === 'ownerDeleted') {
@@ -2384,6 +2451,16 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       if (field === 'ownerDeleted') {
         var value = fieldValue(movie, field)
         return typeof value === 'boolean' ? {state:'known', source:null} : {state:'unknown', source:null}
+      }
+      if (field === 'followerCount' || field === 'ownerVideoCount') return typeof fieldValue(movie, field) === 'number'
+        ? {state:'known', source:null}
+        : {state:(field === 'followerCount' ? movie._nrnFollowerFailed : movie._nrnVideoCountFailed) ? 'failed' : 'unknown', source:null}
+      if (field === 'commentRate' || field === 'likeRate') return typeof fieldValue(movie, field) === 'number'
+        ? {state:'known', source:'search'} : {state:'unknown', source:null}
+      if (field === 'registeredAt') {
+        if (typeof fieldValue(movie, field) !== 'number') return {state:'unknown', source:null}
+        var dateSource = movie.metadata ? MetadataReadiness.sourceOf(movie, 'registeredAtMs') : null
+        return {state:'known', source:dateSource ? dateSource.source : null}
       }
       if (field === 'pageContributorCount') return Number.isFinite(movie.pageContributorCount)
         ? {state:'known', source:'page'} : {state:'unknown', source:null}
@@ -2436,7 +2513,21 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       if (operator === 'exists') return existsValue(actual)
       if (operator === 'notExists') return !existsValue(actual)
 
-      if (fieldType === 'number' || fieldType === 'numberOrMissing') {
+      if (fieldType === 'date') {
+        if (operator === 'withinDays' || operator === 'olderDays') {
+          var days = numericThreshold(expected)
+          if (days === null) return false
+          var within = Date.now() - actual <= days * DAY_MS
+          return operator === 'withinDays' ? within : !within
+        }
+        var start = dateStart(expected)
+        if (start === null) return false
+        if (operator === 'gte') return actual >= start
+        if (operator === 'lte') return actual < start + DAY_MS
+        return false
+      }
+
+      if (fieldType === 'number' || fieldType === 'numberOrMissing' || fieldType === 'percent') {
         if (actual == null || String(actual).trim() === ''
             || expected == null || String(expected).trim() === '') return false
         var a = Number(actual)
@@ -2491,8 +2582,11 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         // BRUSH-016: a numeric metadata threshold must be a non-negative
         // integer as written. An unusable threshold leaves the condition
         // undecided, so NOT cannot turn it into a match.
-        var badThreshold = Boolean(meta.metadata && OP_META[node.operator] && OP_META[node.operator].needsValue
+        var badThreshold = Boolean((meta.metadata || meta.strict) && OP_META[node.operator] && OP_META[node.operator].needsValue
           && numericThreshold(node.value) === null)
+        if (meta.type === 'date') badThreshold = (node.operator === 'gte' || node.operator === 'lte')
+          ? dateStart(node.value) === null : numericThreshold(node.value) === null
+        if (meta.type === 'percent') badThreshold = percentThreshold(node.value) === null
         var raw = pending || badThreshold ? null : compare(actual, node.operator, node.value, meta.type)
         var result = raw === null ? null : (node.not ? !raw : raw)
         if (trace) {
@@ -2592,6 +2686,10 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         } else if (node.field === 'lockedTag') {
           if (node.operator === 'contains') operatorLabel = '指定した🔒タグロック名がある（完全一致）'
           else if (node.operator === 'notContains') operatorLabel = '指定した🔒タグロック名がない（完全一致）'
+        } else if (node.field === 'registeredAt') {
+          if (node.operator === 'gte') operatorLabel = 'がこの日以降'
+          else if (node.operator === 'lte') operatorLabel = 'がこの日以前'
+          else operatorLabel = node.operator === 'withinDays' ? 'が何日以内' : 'が何日より前'
         } else if (node.field === 'ownerDeleted') {
           operatorLabel = node.operator === 'isFalse' ? 'が残っている' : 'が削除されている'
         } else if (node.field === 'selfAdIdMatch') {
@@ -2641,7 +2739,11 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       GENRES:GENRES,
       PAGE_KINDS:PAGE_KINDS,
       pageContext:pageContext,
-      usesContext:usesContext
+      usesContext:usesContext,
+      usesField:usesField,
+      isVolatile:isVolatile,
+      dateStart:dateStart,
+      percentThreshold:percentThreshold
     }
   })()
   // ────────────────────────────────────────────────────────────
@@ -2664,6 +2766,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
   //   l:<TAG>   NGロックタグ
   //   k:<n>     ロックタグ数NG（有効かつ同じしきい値）
   //   r:<hash>  複合NGの各ルール（ルールIDと条件式から作る。1件の編集はそのルールだけ）
+  //             フォロワー数・再生数などを使うルールは r:<hash>@<日> とし、日が変わったら捨てる
   //   i:<TERM>  NGタイトルの語（即判定できるが、設定ごとの件数表示のために記録）
   // 動画IDNGは記録しない（一覧そのものが動画ID）。
   //
@@ -2701,7 +2804,11 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       for (const rule of AdvancedNgRules.parse(json)) {
         // BRUSH-074: a rule that depends on the current page or search is
         // not a property of the video, so it is never remembered.
-        if ((rule.enabled || paused) && !(AdvancedNgRules.usesContext && AdvancedNgRules.usesContext(rule.expression))) map.set(rule.id, 'r:' + hash(rule.id + '\u0000' + JSON.stringify(rule.expression)))
+        if ((rule.enabled || paused) && !(AdvancedNgRules.usesContext && AdvancedNgRules.usesContext(rule.expression))) {
+          // 161.34: フォロワー数や再生数は変わるので、日付を付けて翌日には捨てる
+          const day = AdvancedNgRules.isVolatile?.(rule.expression) ? '@' + Math.floor(Date.now() / 86400000) : ''
+          map.set(rule.id, 'r:' + hash(rule.id + '\u0000' + JSON.stringify(rule.expression)) + day)
+        }
       }
       return map
     }
@@ -4267,6 +4374,9 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
     const judge = async function(job, reply) {
       if (!await enabled()) { reply.finish({error:'disabled'}); return }
       const config = await loadConfig()
+      // 投稿者の調べ結果の控え（1日）。画面を開いていないページでも使い回す
+      NgOwnerList.attach(io.rawGet, io.rawSet)
+      OwnerCheck.attach(io.rawGet, io.rawSet)
       if (job.cancelled) return
       const loc = job.kind ? {pathname:'/' + job.kind + '/' + encodeURIComponent(job.query), search:''} : null
       if (loc && typeof ScreenScope !== 'undefined' && !ScreenScope.ngEnabled(config, loc)) {
@@ -4310,6 +4420,8 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       // 'ng' / 'ok' / null（まだ分からない）
       const verdict = function(movie) {
         const tagsUnknown = movie.metadata.tags !== 'known'
+        // 投稿者のフォロワー数や動画の本数を調べている間は決めない
+        if (movie._nrnOwnerStatPending) return null
         if (movie.allowedBy) return 'ok'
         if (movie.ng) {
           // 「必ず表示」のタグや組み合わせは、詳細が分かるまで決めない
@@ -4393,7 +4505,12 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       if (job.cancelled) return
 
       // 3) 残りは詳細を1件ずつ
-      if (pending.length) await job.abortable(fetchDetails(job, pending, config, {applyDetail, applyError, settle, reply}))
+      if (pending.length && useDetail) await job.abortable(fetchDetails(job, pending, config, {applyDetail, applyError, settle, reply}))
+      else for (const movie of pending) {
+        await job.abortable(OwnerCheck.settle(movie))
+        if (job.cancelled) return
+        if (!settle(movie)) reply.add('unknown', movie.id)
+      }
       if (job.cancelled) return
       if (learned && !ZenzaShare.attached()) ZenzaShare.attach(config, io.rawGet, io.rawSet, io.win)
       reply.finish()
@@ -4421,7 +4538,10 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       return new Promise(resolve => {
         const waiting = new Map()
         let failures = 0, source = null
-        const done = function(movie) {
+        const done = async function(movie) {
+          // 投稿者を調べる条件があるときは、結果が出てから決める
+          await OwnerCheck.settle(movie)
+          if (job.cancelled || !waiting.has(movie.id)) return
           waiting.delete(movie.id)
           if (!use.settle(movie)) use.reply.add('unknown', movie.id)
           if (!waiting.size) stop()
@@ -4429,11 +4549,12 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         const stop = function() { source?.dispose(); source = null; job.stop = null; resolve(true) }
         const now = Date.now()
         for (const movie of movies) waiting.set(movie.id, movie)
+        const toFetch = []
         for (const movie of movies) {
           const cached = details.get(movie.id)
           if (cached && now - cached.at <= DETAIL_TTL) { use.applyDetail({...cached.info}); done(movie) }
+          else toFetch.push(movie.id)
         }
-        if (!waiting.size) { resolve(true); return }
         source = new ThumbInfo(io.request, Math.min(CONCURRENCY, Number(config.thumbInfoConcurrency.value) || CONCURRENCY))
         job.stop = stop
         source.on('completed', function(info) {
@@ -4460,7 +4581,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
           use.applyError(result)
           done(movie)
         })
-        source.request([...waiting.keys()])
+        source.request(toFetch)
       })
     }
 
@@ -4559,6 +4680,9 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       this.ngBySelfAd = false
       // 161.10: 投稿者アカウントの確認結果（account-status.js）。組み合わせNGの条件で使う
       this.accountStatus = null
+      // 161.34: 投稿者のフォロワー数と動画の本数（owner-check.js）
+      this.ownerFollowers = null
+      this.ownerVideoCount = null
       // 161.1: 例外（必ず表示）で表示している理由。null なら例外に当たっていない
       this.allowedBy = null
       // 161.1: NGのルールに当たったが、例外または「効く画面」の外なので隠していない
@@ -4694,7 +4818,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       },
       get thumbInfoDone() { return this._thumbInfoDone },
       get metadataSettled() {
-        return !this._nrnOwnerNamePending && !this._nrnOwnerIdPending && !this._nrnAccountPending && (this.thumbInfoDone || MetadataReadiness.ready(this,this._metadataConfig))
+        return !this._nrnOwnerNamePending && !this._nrnOwnerIdPending && !this._nrnAccountPending && !this._nrnOwnerStatPending && (this.thumbInfoDone || MetadataReadiness.ready(this,this._metadataConfig))
       },
       requestDetails(descriptionOnly) {
         if (descriptionOnly ? this._descriptionRequested : this._detailsRequested) return
@@ -4781,6 +4905,8 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         this._ng = raw && !this.allowedBy && !outOfScope
         if (pre !== this._ng) this.emit('ngChanged', this._ng)
         this.emit('ngReasonsChanged')
+        // 161.34: 投稿者のフォロワー数などで結果が変わるなら調べる
+        if (typeof OwnerCheck !== 'undefined') OwnerCheck.consider(this)
       },
       // 161.1: 例外（必ず表示）に当たっていれば、その説明
       _allowReason() {
@@ -6127,6 +6253,9 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
           if (operator === 'eq') return '動画IDが完全一致（=）'
           if (operator === 'neq') return '動画IDが完全一致しない（≠）'
         }
+        if (field === 'registeredAt') {
+          return {gte:'この日以降', lte:'この日以前', withinDays:'何日以内（今から）', olderDays:'何日より前（今から）'}[operator] || operator
+        }
         if (field === 'ownerDeleted') {
           if (operator === 'isTrue') return '削除されている'
           if (operator === 'isFalse') return '残っている'
@@ -6181,6 +6310,11 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
             && operator === 'neq')
           return '文字列全体が完全一致しない場合に一致します。'
 
+        if (field === 'followerCount') return '投稿者のフォロワー数で判定します。必要な動画の投稿者だけ調べ、1日保存します。チャンネル・退会・取得できないときは判定保留で、このルールではNGにしません。フォロワーは水増しもできる点に注意してください。'
+        if (field === 'ownerVideoCount') return '投稿者が公開している動画の本数で判定します。必要な動画の投稿者だけ調べ、1日保存します。チャンネル・退会・取得できないときは判定保留で、このルールではNGにしません。'
+        if (field === 'commentRate' || field === 'likeRate') return '再生数に対する割合（%）で判定します。再生が少ない動画は割合が大きくぶれるので、「再生数が○以上」と組み合わせるのがおすすめです。再生0は判定保留です。キーワード検索とタグ検索の画面で使えます。'
+        if (field === 'registeredAt') return '動画の投稿日時（日本時間）で判定します。日付はその日を含みます。キーワード検索とタグ検索の画面で使えます。'
+        if (field === 'userId' && ['gt','gte','lt','lte'].includes(operator)) return 'ユーザーIDの数字はアカウントを作った順です。たとえば「以上」にすると、その番号より後に作られた新しいアカウントに一致します。'
         if (field === 'ownerDeleted') {
           return (operator === 'isTrue' ? '投稿者のアカウントが削除されている' : '投稿者のアカウントが残っている')
             + '場合に一致します。このルールを使うと、投稿者が非公開・取得できない動画はアカウントの有無を確かめます。確かめられないときは保留します。'
@@ -6973,7 +7107,10 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       ['同じ投稿者の連続投稿を絞る', () => group('AND', [condition('pageContributorCount','gte',5), condition('title','contains','実況')])],
       // BRUSH-074: limit a rule to where you are.
       ['ランキングでは使わない', () => group('AND', [condition('lockedTagCount','gte',11), condition('pageKind','neq','ranking')])],
-      ['このタグを検索しているときだけ使う', () => group('AND', [condition('title','contains',''), condition('searchText','eq','')])]
+      ['このタグを検索しているときだけ使う', () => group('AND', [condition('title','contains',''), condition('searchText','eq','')])],
+      // 161.34: 自衛でタグを全部ロックしている投稿者を巻き込まない
+      ['タグロックが多い（フォロワー50人以上は除く）', () => group('AND', [condition('lockedTagCount','gte',11), condition('followerCount','lt',50)])],
+      ['タグロックが多い（フォロワー50人以上か古いアカウントは除く）', () => group('AND', [condition('lockedTagCount','gte',11), condition('followerCount','lt',50), condition('userId','gt',100000000)])]
     ]
     const fieldGroups = [
       ['内容', ['title','tag','lockedTag','description','movieId','genre']],
@@ -6981,8 +7118,8 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       ['見ている画面・検索', ['pageKind','searchText']],
       ['個数', ['lockedTagCount','tagCount','pageContributorCount']],
       // BRUSH-037: search-page numbers. Unknown numbers are never treated as 0.
-      ['再生・反応数', ['viewCount','likeCount','commentCount','mylistCount','durationSeconds']],
-      ['投稿者', ['contributorName','userId','channelId','contributorId','ownerDeleted']],
+      ['再生・反応数・投稿日時', ['viewCount','likeCount','commentCount','mylistCount','commentRate','likeRate','durationSeconds','registeredAt']],
+      ['投稿者', ['followerCount','ownerVideoCount','userId','contributorName','channelId','contributorId','ownerDeleted']],
       ['広告', ['selfAdIdMatch','selfAdNameMatch']]
     ]
     const validate = rules => {
@@ -6999,8 +7136,16 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         if (!AdvancedNgRules.OP_META[node.operator].needsValue) return
         const value = String(node.value ?? '').trim()
         if (!value) { errors.push(path + '：値を入力してください。'); return }
+        if (meta.type === 'date' && (node.operator === 'gte' || node.operator === 'lte')) {
+          if (AdvancedNgRules.dateStart(node.value) === null) errors.push(path + '：日付を選んでください。')
+          return
+        }
+        if (meta.type === 'percent') {
+          if (AdvancedNgRules.percentThreshold(node.value) === null) errors.push(path + '：0以上の数字を入力してください（例：0.5）。')
+          return
+        }
         // Counts and seconds: digits only. '1e3', '1.5', '-1' are not rounded.
-        if (meta.metadata) {
+        if (meta.metadata || meta.strict || meta.type === 'date') {
           if (AdvancedNgRules.numericThreshold(node.value) === null)
             errors.push(path + '：0以上の整数を数字だけで入力してください（小数・負の数・1e3 のような書き方は使えません）。')
           return
@@ -7057,7 +7202,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       let liveSamples = [], sampleMode = 'manual'
       const sample = {id:'sm12345678', title:'ゲーム実況 第1回', description:'', thumbInfoDone:true,
         error:{type:'NO_ERROR'}, tags:[{name:'ゲーム',lock:true}], contributor:{type:'user',id:12345,name:'投稿者'}, pageContributorCount:1,
-        viewCount:null, likeCount:null, commentCount:null, mylistCount:null, durationSeconds:null}
+        viewCount:null, likeCount:null, commentCount:null, mylistCount:null, durationSeconds:null, registeredAtMs:null, ownerFollowers:null, ownerVideoCount:null}
       const el = (tag, text, cls) => { const e = doc.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e }
       const button = (text, fn, cls) => { const e = el('button',text,cls); e.type='button'; e.addEventListener('click',fn); return e }
       const labeled = (text, input) => { const label=el('label',null,'re-label'); label.append(el('span',text),input); return label }
@@ -7126,6 +7271,9 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         const label=AdvancedNgRules.FIELD_META[key].label
         testFields.append(labeled(label+'（空欄＝不明）',input('試す'+label,'',v=>{sample[key]=v.trim()===''?null:AdvancedNgRules.numericThreshold(v);runPreview()},'number')))
       }
+      testFields.append(labeled('投稿者のフォロワー数（空欄＝不明）',input('試すフォロワー数','',v=>{sample.ownerFollowers=v.trim()===''?null:AdvancedNgRules.numericThreshold(v);runPreview()},'number')))
+      testFields.append(labeled('投稿者の動画の本数（空欄＝不明）',input('試す動画の本数','',v=>{sample.ownerVideoCount=v.trim()===''?null:AdvancedNgRules.numericThreshold(v);runPreview()},'number')))
+      testFields.append(labeled('投稿日（空欄＝不明）',input('試す投稿日','',v=>{const start=AdvancedNgRules.dateStart(v);sample.registeredAtMs=start===null?null:start+12*3600000;runPreview()},'date')))
       testFields.append(labeled('詳細情報',select('試す詳細情報',[['ready','取得済み'],['pending','未取得（判定保留を確認）'],['failed','取得失敗（判定保留を確認）']],'ready',v=>{sample.thumbInfoDone=v!=='pending';sample.error={type:v==='failed'?'NETWORK':'NO_ERROR'};runPreview()})))
       testFields.append(labeled('動画ID',input('試す動画ID',sample.id,v=>{sample.id=v;runPreview()})))
       testFields.append(labeled('説明文',input('試す説明文','',v=>{sample.description=v;runPreview()})))
@@ -7174,6 +7322,9 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
           const enabled=el('input');enabled.type='checkbox';enabled.checked=rule.enabled;enabled.addEventListener('change',()=>change(()=>{rule.enabled=enabled.checked}))
           const head=el('div',null,'re-tools');head.append(labeled('このルールを使う',enabled),button('ルールを複製',()=>change(()=>{const copy=clone(rule);copy.id=id();copy.name+=' のコピー';copy.enabled=false;draft.splice(selected+1,0,copy);selected++})),button('ルールを削除',()=>change(()=>{draft.splice(selected,1)}),'danger'))
           detail.append(labeled('ルール名',name),head,el('p','複数のルールは、どれか1つに一致すればNGになります。新しいルールと複製は休止で追加されます。','hint'),el('div',null,'re-summary'))
+          const uses=field=>AdvancedNgRules.usesField(rule.expression,field)
+          if((uses('followerCount')||uses('ownerVideoCount'))&&uses('lockedTagCount')&&config.ngLockedTagCountEnabled.value)
+            detail.append(el('p','注意：単独の設定「🔒 タグロックが'+config.ngLockedTagCountThreshold.value+'個以上ならNG」がオンです。オンのままだと、フォロワーが多い投稿者もそちらでNGになります。除きたいときは、そのチェックを外してください。','re-errors re-lock-note'))
           detail.append(renderNode(rule.expression,null,0,0))
           detail.append(button('例外を追加（このルールから除く）',()=>change(()=>{rule.expression=group('AND',[rule.expression,group('OR',[condition('tag','contains','')],true)])})))
           detail.append(el('p','例外はこのルールだけに作用します。別ルールや単独NGで一致した動画は表示に戻りません。','hint'))
@@ -7196,18 +7347,23 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         } else {
           const fields=el('select');fields.setAttribute('aria-label','条件の項目')
           for(const [label,keys] of fieldGroups){const opt=el('optgroup');opt.label=label;for(const key of keys){const o=el('option',AdvancedNgRules.FIELD_META[key].label);o.value=key;opt.append(o)}fields.append(opt)}
-          fields.value=node.field;fields.addEventListener('change',()=>change(()=>{const f=fields.value;node.field=f;node.operator=AdvancedNgRules.FIELD_META[f].operators.includes('gte')?'gte':AdvancedNgRules.FIELD_META[f].operators[0];node.value=f==='lockedTagCount'?11:AdvancedNgRules.FIELD_META[f].type==='number'?1:''}))
+          fields.value=node.field;fields.addEventListener('change',()=>change(()=>{const f=fields.value;node.field=f;node.operator=AdvancedNgRules.FIELD_META[f].operators.includes('gte')?'gte':AdvancedNgRules.FIELD_META[f].operators[0];node.value=f==='lockedTagCount'?11:f==='followerCount'?50:f==='ownerVideoCount'?100:AdvancedNgRules.FIELD_META[f].type==='number'?1:''}))
           box.append(labeled('何を',fields))
-          box.append(labeled('どう比べる',select('条件の比較方法',AdvancedNgRules.FIELD_META[node.field].operators.map(o=>[o,friendly(node.field,o)]),node.operator,v=>change(()=>{node.operator=v}))))
+          box.append(labeled('どう比べる',select('条件の比較方法',AdvancedNgRules.FIELD_META[node.field].operators.map(o=>[o,friendly(node.field,o)]),node.operator,v=>change(()=>{
+            const days=op=>op==='withinDays'||op==='olderDays'
+            if(node.field==='registeredAt'&&days(node.operator)!==days(v))node.value=days(v)?7:''
+            node.operator=v}))))
           if(AdvancedNgRules.OP_META[node.operator].needsValue && AdvancedNgRules.FIELD_META[node.field].type==='enum') {
             // BRUSH-074: fixed choices (screen kind, genre) are picked, not typed.
             const opts=AdvancedNgRules.FIELD_META[node.field].options
             if(!opts.some(o=>o[0]===node.value))node.value=opts[0][0]
             box.append(labeled('値',select('条件の値',opts,node.value,v=>change(()=>{node.value=v},false))))
           } else if(AdvancedNgRules.OP_META[node.operator].needsValue) {
-            const numeric=['number','numberOrMissing'].includes(AdvancedNgRules.FIELD_META[node.field].type)
-            const value=input('条件の値',node.value??'',v=>change(()=>{node.value=v},false),numeric?'number':'text')
-            value.placeholder=numeric?(node.field==='durationSeconds'?'秒数を入力':'数を入力'):'例：実況';if(numeric){value.step='1';value.min=AdvancedNgRules.FIELD_META[node.field].type==='numberOrMissing'||node.field==='pageContributorCount'?'1':'0'}
+            const date=AdvancedNgRules.FIELD_META[node.field].type==='date'
+            const percent=AdvancedNgRules.FIELD_META[node.field].type==='percent'
+            const numeric=percent||['number','numberOrMissing'].includes(AdvancedNgRules.FIELD_META[node.field].type)||(date&&(node.operator==='withinDays'||node.operator==='olderDays'))
+            const value=input('条件の値',node.value??'',v=>change(()=>{node.value=v},false),numeric?'number':date?'date':'text')
+            value.placeholder=numeric?(node.field==='durationSeconds'?'秒数を入力':date?'日数を入力':percent?'%を入力（例：0.5）':'数を入力'):'例：実況';if(numeric){value.step=percent?'any':'1';value.min=AdvancedNgRules.FIELD_META[node.field].type==='numberOrMissing'||node.field==='pageContributorCount'?'1':'0'}
             box.append(labeled('値',value))
           }
           const help=numericHelp(node.field,node.operator)||(dialog._operatorHelpText(node.field,node.operator)+(node.field==='pageContributorCount'?' 広告を除く元の1ページごとに数えます。投稿者不明があるページは保留します。':''))
@@ -7367,6 +7523,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       const label = meta ? meta.label.replace(/^🔒\s*/, '') : c.field
       let t
       switch (c.field) {
+        case 'registeredAt': t = '投稿日時が' + ({gte:v + '以降', lte:v + '以前', withinDays:v + '日以内', olderDays:v + '日より前'}[c.operator] || v); break
         case 'tag': t = c.operator === 'contains' ? 'タグ「' + v + '」がある' : c.operator === 'notContains' ? 'タグ「' + v + '」がない' : c.operator === 'exists' ? 'タグがある' : 'タグがない'; break
         case 'lockedTag': t = c.operator === 'contains' ? 'ロックされたタグ「' + v + '」がある' : c.operator === 'notContains' ? 'ロックされたタグ「' + v + '」がない' : c.operator === 'exists' ? 'ロックされたタグがある' : 'ロックされたタグがない'; break
         case 'pageKind': {
@@ -13893,14 +14050,16 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
   //         openVideos は「この分だけ見る」の一覧。ページのカードは戻さず、サムネイルと題名と数字だけを
   //         少しずつ描くので、何千本あっても重くならない。
   // 【定義する名前】NgOwnerList
+  //         退会などでユーザー情報が無く、名前も手元に無い投稿者は、動画の広告情報に残る名前を使う。
+  //         見えている行の分だけ、同時2件まで取り、取れた名前はフォロワー数と一緒に保存する。
   // 【注意】フォロワー数の取得は同時3件まで。取れた結果は端末に1日保存して使い回す。
   //         警告がオンなら、隠した投稿者の分はページを開いたときにも取りに行く。
   //         断られたら（403/429）10分は通信しない。チャンネルは取得できない。
   // ────────────────────────────────────────────────────────────
   var NgOwnerList = (function() {
     const CACHE_MS = 24 * 3600000, CACHE_MAX = 3000, BLOCK_MS = 10 * 60000, KEY = 'followerCache'
-    const cache = new Map()   // ユーザーID -> {followers, name, icon, at}（followers が null は退会など）
-    let queue = null, store = null, ready = Promise.resolve(), saveTimer = null, blockedUntil = 0
+    const cache = new Map()   // ユーザーID -> {followers, name, icon, at, searched}（followers が null は退会など。searched は広告情報を調べ終えた印）
+    let queue = null, nameQueue = null, store = null, ready = Promise.resolve(), saveTimer = null, blockedUntil = 0, nameBlockedUntil = 0
     const PARKED_LABEL = {movieId:'動画ID', verdictCache:'前にNGと判定', title:'タイトル', advanced:'組み合わせ'}
     const CSS = `
 .nrn-ui-sheet.nrn-ol { width:min(860px, calc(100vw - 24px)); display:flex; flex-direction:column; overflow:hidden; }
@@ -14039,13 +14198,14 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
         icon:typeof user.icons?.small === 'string' ? user.icons.small : '', at:Date.now()}
     }
     const fresh = id => { const v = cache.get(id); return v && Date.now() - v.at < CACHE_MS ? v : null }
-    // 保存形式: {ID: [フォロワー数, 名前, アイコン, 取得時刻]}
+    const saveSoon = () => { if (saveTimer === null) saveTimer = setTimeout(save, 1000) }
+    // 保存形式: {ID: [フォロワー数, 名前, アイコン, 取得時刻, 広告情報を調べ終えたら1]}
     async function read() {
       try {
         for (const [id, v] of Object.entries(JSON.parse(await store.get(KEY, '') || '{}'))) {
           if (!Array.isArray(v) || !(Date.now() - v[3] < CACHE_MS)) continue
           const old = cache.get(id)
-          if (!old || old.at < v[3]) cache.set(id, {followers:v[0], name:v[1], icon:v[2], at:v[3]})
+          if (!old || old.at < v[3] || (old.at === v[3] && !old.searched && v[4])) cache.set(id, {followers:v[0], name:v[1], icon:v[2], at:v[3], searched:Boolean(v[4])})
         }
       } catch (e) {}
     }
@@ -14054,7 +14214,7 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       if (!store) return
       await read()   // ほかのタブが保存した分を消さない
       const rows = [...cache].filter(([id]) => fresh(id)).sort((a, b) => b[1].at - a[1].at).slice(0, CACHE_MAX)
-      try { await store.set(KEY, JSON.stringify(Object.fromEntries(rows.map(([id, v]) => [id, [v.followers, v.name, v.icon, v.at]])))) } catch (e) {}
+      try { await store.set(KEY, JSON.stringify(Object.fromEntries(rows.map(([id, v]) => [id, [v.followers, v.name, v.icon, v.at, ...(v.searched ? [1] : [])]])))) } catch (e) {}
     }
     function attach(get, set) {
       store = {get, set}
@@ -14070,12 +14230,41 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
         try {
           const value = await lookup(id)
           cache.set(id, value)
-          if (saveTimer === null) saveTimer = setTimeout(save, 1000)
+          saveSoon()
           return value
         } catch (error) {
           if (error.status === 403 || error.status === 429) blockedUntil = Date.now() + BLOCK_MS
           throw error
         }
+      }, signal ? {signal} : undefined)
+    }
+    // 退会した投稿者はユーザー情報APIが404になる。名前は動画の広告情報（nicoad）に残っていることがある。
+    // 持ち主のIDが一致する答えだけを使う。記録の無い動画もあるので、3本まで試す。
+    const needsName = (id, name) => { const v = fresh(id); return Boolean(v && v.followers === null && !v.name && !v.searched && !name) }
+    function deletedNameOf(id, videoIds, signal) {
+      nameQueue = nameQueue || Network.createQueue(2)
+      return nameQueue('name:' + id, async () => {
+        const value = fresh(id)
+        if (!value || value.name || value.searched) return value
+        for (const videoId of videoIds.filter(v => /^(sm|nm|so)[0-9]+$/.test(v)).slice(0, 3)) {
+          if (Date.now() < nameBlockedUntil) throw new Error('blocked')
+          const res = await Network.fetchResponse('https://api.nicoad.nicovideo.jp/v1/contents/video/' + videoId,
+            {credentials:'omit', signal}, 8000)
+          if (res.status === 404) continue
+          if (!res.ok) {
+            if (res.status === 403 || res.status === 429) nameBlockedUntil = Date.now() + BLOCK_MS
+            throw new Error('HTTP ' + res.status)
+          }
+          const data = (await res.json())?.data
+          if (data?.ownerId == null || OwnerId.canonical(data.ownerId) !== id) continue
+          if (typeof data.ownerName !== 'string' || !data.ownerName.trim()) continue
+          value.name = data.ownerName
+          value.icon = imageUrl(data.ownerIcon)
+          break
+        }
+        value.searched = true
+        saveSoon()
+        return value
       }, signal ? {signal} : undefined)
     }
     const threshold = config => { const n = Number(config.followerWarnThreshold?.value); return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 10 }
@@ -14154,7 +14343,8 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       const add = (id, title, owner, facts) => {
         if (seen.has(id)) return
         seen.add(id)
-        const video = {id, title:title || id, owner:owner?.name && !/^(user|ch):[0-9]+$/.test(owner.name) ? owner.name : ''}
+        const saved = owner?.type === 'user' && owner.id != null ? fresh(OwnerId.canonical(owner.id))?.name : ''
+        const video = {id, title:title || id, owner:owner?.name && !/^(user|ch):[0-9]+$/.test(owner.name) ? owner.name : saved || ''}
         fill(video, facts)
         out.push(video)
       }
@@ -14262,7 +14452,7 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
 
         // Esc や背景クリックで閉じられたときも、残りの取得と監視を止める
         const dispose = () => {
-          abort.abort(); observer.disconnect(); clearTimeout(timer); clearTimeout(sortTimer)
+          abort.abort(); observer.disconnect(); sight?.disconnect(); clearTimeout(timer); clearTimeout(sortTimer)
           for (const movie of watched) movie.off('contributorChanged', later)
           watched.clear()
         }
@@ -14304,7 +14494,12 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
             : failed ? failed + '人のフォロワー数が取れませんでした。開き直すと再取得します' : ''
         }
         const paint = (row, value) => {
-          if (value?.name && !row.name) { row.name = value.name; row.link.textContent = value.name; row.show() }
+          if (value?.name && !row.name) {
+            row.name = value.name
+            row.link.textContent = value.name
+            if (value.followers === null) row.link.title = '広告情報に残る投稿者名（現在の名前とは異なる場合があります）'
+            row.show()
+          }
           if (value?.icon && value.icon !== row.icon) { row.icon = value.icon; showIcon(row) }
           row.followers.replaceChildren(row.type === 'channel' ? 'チャンネル'
             : !value ? '—' : value.followers === null ? '退会など' : h('b', {text:value.followers.toLocaleString('ja-JP')}),
@@ -14315,14 +14510,33 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
         const want = row => {
           if (row.type !== 'user' || stopped || row.elem.hidden || row.asked) return
           row.asked = true
-          if (fresh(row.id)) { paint(row, fresh(row.id)); return }
+          if (fresh(row.id)) { paint(row, fresh(row.id)); wantName(row); return }
           waiting++
-          followersOf(row.id, abort.signal).then(value => { if (!abort.signal.aborted) paint(row, value) }, () => {
+          followersOf(row.id, abort.signal).then(value => { if (!abort.signal.aborted) { paint(row, value); wantName(row) } }, () => {
             if (abort.signal.aborted) return
             failed++
             // 断られたときは、残りを送らない
             if (blocked()) { stopped = true; abort.abort() }
           }).finally(() => { waiting--; status(); autoSort() })
+        }
+        // 名前の無い退会者は、行が見えてから広告情報を調べる
+        const seenRows = new WeakSet()
+        const Seen = doc.defaultView.IntersectionObserver
+        const sight = Seen ? new Seen(entries => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue
+            sight.unobserve(entry.target)
+            seenRows.add(entry.target)
+            const row = [...byKey.values()].find(r => r.elem === entry.target)
+            if (row) wantName(row)
+          }
+        }, {root:list, rootMargin:'200px'}) : null
+        const wantName = row => {
+          if (row.askedName || row.elem.hidden || row.type !== 'user' || !needsName(row.id, row.name)) return
+          if (sight && !seenRows.has(row.elem)) { sight.observe(row.elem); return }
+          row.askedName = true
+          deletedNameOf(row.id, topVideos(row.videos).map(v => v.id), abort.signal)
+            .then(value => { if (!abort.signal.aborted) paint(row, value) }, () => {})
         }
         const create = data => {
           const row = Object.assign({}, data, {videos:[...data.videos], reasons:new Set(data.reasons)})
@@ -14435,7 +14649,7 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
         ready.then(() => { loaded = true; for (const row of byKey.values()) want(row); status(); autoSort() })
       })
     }
-    return {open, openVideos, collect, watch, attach, _reset:() => { cache.clear(); blockedUntil = 0 }}
+    return {open, openVideos, collect, watch, attach, followersOf, _reset:() => { cache.clear(); blockedUntil = 0; nameBlockedUntil = 0 }}
   })()
   // ────────────────────────────────────────────────────────────
   // 【ファイル】src/ui/header-menu.js
@@ -14906,6 +15120,133 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       }}
     }
     return {endpoint, lookup, create, _deleted:deleted}
+  })()
+  // ────────────────────────────────────────────────────────────
+  // 【ファイル】src/data/owner-check.js
+  // 【役割】組み合わせNGが「投稿者のフォロワー数」「投稿者の動画の本数」を使うとき、結果がその値で
+  //         変わる動画だけ投稿者を調べる。結果は端末に1日保存して使い回す。
+  //         フォロワー数の取得と保存は ng-owner-list.js と共用。
+  // 【定義する名前】OwnerCheck
+  // 【注意】取れないとき（チャンネル・退会・通信失敗）は分からないまま＝そのルールでは隠さない。
+  // ────────────────────────────────────────────────────────────
+  var OwnerCheck = (function() {
+    const CACHE_MS = 24 * 3600000, CACHE_MAX = 3000, BLOCK_MS = 10 * 60000, KEY = 'ownerVideoCountCache'
+    const counts = new Map()   // ユーザーID -> [本数（退会などは null）, 取得時刻]
+    let store = null, ready = null, saveTimer = null, queue = null, blockedUntil = 0
+    const fresh = id => { const v = counts.get(id); return v && Date.now() - v[1] < CACHE_MS ? v : null }
+    async function read() {
+      try {
+        for (const [id, v] of Object.entries(JSON.parse(await store.get(KEY, '') || '{}'))) {
+          if (Array.isArray(v) && Date.now() - v[1] < CACHE_MS && !(counts.get(id)?.[1] >= v[1])) counts.set(id, v)
+        }
+      } catch (e) {}
+    }
+    async function save() {
+      saveTimer = null
+      if (!store) return
+      await read()   // ほかのタブが保存した分を消さない
+      const rows = [...counts].filter(([id]) => fresh(id)).sort((a, b) => b[1][1] - a[1][1]).slice(0, CACHE_MAX)
+      try { await store.set(KEY, JSON.stringify(Object.fromEntries(rows))) } catch (e) {}
+    }
+    function attach(get, set) {
+      store = {get, set}
+      ready = read()
+    }
+    // 公開されている投稿動画の本数
+    function videoCountOf(id) {
+      queue = queue || Network.createQueue(3)
+      return queue(id, async () => {
+        await ready
+        if (fresh(id)) return fresh(id)[0]
+        if (Date.now() < blockedUntil) throw new Error('blocked')
+        const res = await Network.fetchResponse('https://nvapi.nicovideo.jp/v3/users/' + id + '/videos?pageSize=1&page=1',
+          {credentials:'omit', headers:{'X-Frontend-Id':'6', 'X-Frontend-Version':'0'}}, 10000)
+        let total = null
+        if (res.status !== 404 && res.status !== 410) {
+          if (res.status === 403 || res.status === 429) blockedUntil = Date.now() + BLOCK_MS
+          if (!res.ok) throw new Error('HTTP ' + res.status)
+          total = (await res.json())?.data?.totalCount
+          if (!Number.isSafeInteger(total) || total < 0) throw new Error('unexpected response')
+        }
+        counts.set(id, [total, Date.now()])
+        if (saveTimer === null) saveTimer = setTimeout(save, 1000)
+        return total
+      })
+    }
+    // 条件の項目 -> 値を入れる場所と取り方
+    const STATS = {
+      followerCount:{value:'ownerFollowers', owner:'_nrnFollowersOwner', failed:'_nrnFollowerFailed',
+        load:async id => (await NgOwnerList.followersOf(id)).followers},
+      ownerVideoCount:{value:'ownerVideoCount', owner:'_nrnVideoCountOwner', failed:'_nrnVideoCountFailed',
+        load:videoCountOf}
+    }
+    const FIELDS = Object.keys(STATS)
+    const parsed = new Map()
+    function rulesOf(raw) {
+      let rules = parsed.get(raw)
+      if (!rules) {
+        rules = AdvancedNgRules.parse(raw).filter(r => r.enabled && FIELDS.some(f => AdvancedNgRules.usesField(r.expression, f)))
+        if (parsed.size >= 8) parsed.clear()
+        parsed.set(raw, rules)
+      }
+      return rules
+    }
+    // まだ決まらない条件の項目を集める（決まったまとまりの中は見ない）
+    function unknownFields(movie, node, out) {
+      if (!node || AdvancedNgRules.evaluateState(movie, node) !== null) return
+      if (node.kind === 'condition') out.add(node.field)
+      else for (const child of node.children || []) unknownFields(movie, child, out)
+    }
+    // 詳細の取得を待てば分かる項目か（タイトルや検索一覧の数値は待っても変わらない）
+    function awaitsDetail(movie, field) {
+      const source = MetadataReadiness.ruleFields[field]
+      return !STATS[field] && Boolean(source) && movie.metadata[source] !== 'known'
+    }
+    // この動画の判定を進めるために調べる項目
+    function needed(movie) {
+      const out = new Set()
+      for (const rule of rulesOf(movie._advancedRulesJson)) {
+        // ほかの理由でNGなら、「必ず表示」の組み合わせのときだけ調べる
+        if (movie.ng && !(typeof RuleMeta !== 'undefined' && RuleMeta.isAllowRule(null, rule.id))) continue
+        const unknown = new Set()
+        unknownFields(movie, rule.expression, unknown)
+        // 軽い順: タグや説明文など詳細で分かる条件が残っている間は、先にそちらを待つ
+        if (!movie.thumbInfoDone && [...unknown].some(f => awaitsDetail(movie, f))) continue
+        for (const field of unknown) if (STATS[field]) out.add(field)
+      }
+      return [...out]
+    }
+    function consider(movie) {
+      if (!movie._advancedRulesEnabled || movie._nrnOwnerStatPromise) return
+      const owner = movie.contributor
+      if (!owner || owner.type !== 'user') return
+      const id = OwnerId.canonical(owner.id)
+      if (!id) return
+      const fields = needed(movie).filter(f => movie[STATS[f].owner] !== id)
+      if (!fields.length) return
+      // 調べ終わるまで判定を確定させない（補充が先に表示しないように）
+      movie._nrnOwnerStatPending = true
+      movie._nrnOwnerStatPromise = (async () => {
+        // 同じ応答のタグやNGの反映が終わってから、まだ必要かを確かめる
+        await new Promise(resolve => setTimeout(resolve, 0))
+        const still = needed(movie)
+        await Promise.all(fields.filter(f => still.includes(f)).map(async field => {
+          const stat = STATS[field]
+          let value = null, failed = false
+          try { value = await stat.load(id) } catch (_) { failed = true }
+          movie[stat.owner] = id
+          movie[stat.value] = value
+          movie[stat.failed] = failed
+        }))
+      })().catch(() => {}).then(() => {
+        movie._nrnOwnerStatPending = false
+        movie._nrnOwnerStatPromise = null
+        movie.metadataChanged()
+      })
+    }
+    // 調べている途中なら終わるまで待つ
+    async function settle(movie) { while (movie?._nrnOwnerStatPromise) await movie._nrnOwnerStatPromise }
+    return {consider, settle, needed, videoCountOf, attach, STATS, _reset:() => { counts.clear(); blockedUntil = 0 }}
   })()
 /*
 Bundled HLS.js 1.6.19 license notices (library is unmodified).
@@ -17457,6 +17798,7 @@ var CardActions = (function () {
           const untrack = this.trackUnseen?.(movie)
           if (info.error && info.error.type !== 'NO_ERROR') unseen.failed(info)
           else unseen.completed(info)
+          if (typeof OwnerCheck !== 'undefined') await OwnerCheck.settle(movie)
           untrack?.()
           return Boolean(movie.ng)
         },
@@ -22910,6 +23252,7 @@ var CardActions = (function () {
         })
         ZenzaShare.attach(config, gmGetValue(), gmSetValue(), window)
         NgOwnerList.attach(gmGetValue(), gmSetValue())
+        OwnerCheck.attach(gmGetValue(), gmSetValue())
         NewTabService.install(config, document)
         // 161.4: 例外の自動登録（選んだものがあるときだけ、1日1回）
         setTimeout(() => { AutoAllow.autoSync(config).catch(e => console.warn('[NicoNicoRankingNG autoAllow]', e)) }, 3000)
