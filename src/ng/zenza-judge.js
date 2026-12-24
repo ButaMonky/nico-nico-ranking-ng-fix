@@ -11,6 +11,7 @@
     const RESULT = 'nrn-judge-result', CANCEL = 'nrn-judge-cancel'
     const MAX_ITEMS = 5000, FLUSH_MS = 300, CHUNK = 100, CONCURRENCY = 6, FAIL_LIMIT = 5
     const DETAIL_TTL = 30 * 60 * 1000, DETAIL_MAX = 3000
+    const SLICE_MS = 8
     const VIDEO_ID = /^(sm|so|nm|ss)[0-9]+$/
 
     let io = null                 // {get, set, win, request}
@@ -30,6 +31,20 @@
     }
     const enabled = () => Promise.resolve(io.get(ZenzaShare.ENABLED_KEY, true)).then(v => v !== false)
     const announce = () => enabled().then(on => emit(READY, {enabled:on})).catch(() => {})
+
+    // 件数が多いとき画面が固まらないように、少し進むごとに譲る（裏のタブで遅くならないようタイマーは使わない）
+    const createSlicer = function() {
+      let since = performance.now()
+      return async function() {
+        if (performance.now() - since < SLICE_MS) return
+        await new Promise(resolve => {
+          const channel = new MessageChannel()
+          channel.port1.onmessage = () => { channel.port1.close(); resolve(undefined) }
+          channel.port2.postMessage(0)
+        })
+        since = performance.now()
+      }
+    }
 
     // 依頼1件ぶんの返答。分かった分をまとめて返す
     const createReply = function(job) {
@@ -98,9 +113,13 @@
       const applyError = ThumbInfoListener.forErrorOccurred(list)
       const untitled = new Set()
       const movies = []
+      const breathe = createSlicer()
       for (const item of job.items) {
+        await breathe()
+        if (job.cancelled) return
         const movie = new Movie(item.id, typeof item.title === 'string' ? item.title : '')
         if (!movie.title) untitled.add(item.id)
+        movie._nrnDeferRules = true
         if (loc) { movie.pageContext = AdvancedNgRules.pageContext(loc); movie.screenLocation = loc }
         list.setIfAbsent([movie])
         const owner = item.userId != null ? {type:'user', id:item.userId, name:item.ownerName}
@@ -109,6 +128,8 @@
         const search = SearchItemAdapter.tryNormalize({id:item.id, duration:item.duration, registeredAt:item.registeredAt,
           count:{view:item.viewCount, comment:item.commentCount, mylist:item.mylistCount, like:item.likeCount}})
         movie.observeSearchFields(SearchItemAdapter.valuesById([search]).get(item.id) || {}, 'search')
+        movie._nrnDeferRules = false
+        movie.metadataChanged()
         movies.push(movie)
       }
 
@@ -131,9 +152,12 @@
           return marked(NgActions.reasonsOf(movie).map(r => r.key)) ? 'ok' : 'ng'
         }
         if (movie.thumbInfoDone || !useDetail) return 'ok'
-        const need = MetadataReadiness.required(movie, config)
-        if (!MetadataReadiness.ownerDemand(movie, config).id) { need.delete('ownerId'); need.delete('ownerType') }
-        return [...need].every(field => movie.metadata[field] === 'known') ? 'ok' : null
+        // NGタグなどがあってタグが未取得なら、組み合わせを調べるまでもなくまだ分からない
+        if (tagsUnknown && (config.ngTags.set.size || config.ngLockedTags.set.size || config.ngLockedTagCountEnabled.value)) return null
+        const missing = [...MetadataReadiness.required(movie, config)].filter(field => movie.metadata[field] !== 'known')
+        if (!missing.length) return 'ok'
+        const ownerOnly = missing.every(field => field === 'ownerId' || field === 'ownerType')
+        return ownerOnly && !MetadataReadiness.ownerDemand(movie, config).id ? 'ok' : null
       }
       const settle = function(movie) {
         const result = verdict(movie)
@@ -147,16 +171,19 @@
       }
 
       // 1) 通信なし
-      let pending = movies.filter(movie => {
-        if (settle(movie)) return false
+      let pending = []
+      for (const movie of movies) {
+        await breathe()
+        if (job.cancelled) return
+        if (settle(movie)) continue
         const key = remembered.get(movie.id)
         if (key && !movie.ng && !movie.allowedBy && !hasAllowRules && !allowPossible(movie)
             && !(config.allowTags.set.size && movie.metadata.tags !== 'known')) {
           reply.add(marked([]) ? 'ok' : 'ng', movie.id)
-          return false
+          continue
         }
-        return true
-      })
+        pending.push(movie)
+      }
 
       // 2) タグを100件ずつまとめて取り、NGタグと「当たりえない」動画を片付ける
       const needsTags = config.ngTags.set.size || config.ngLockedTags.set.size || config.ngLockedTagCountEnabled.value || ngRules.length
@@ -194,6 +221,8 @@
           catch (e) { rest.push(...pending.slice(start)); break }
           if (!rows) return
           for (const movie of chunk) {
+            await breathe()
+            if (job.cancelled) return
             const row = rows.get(movie.id)
             if (!row) { rest.push(movie); continue }
             if (!movie.owner) applyOwner(movie.id, OwnerEvidence.normalize(row.userId != null ? {type:'user', id:row.userId}
@@ -250,11 +279,19 @@
         const stop = function() { source?.dispose(); source = null; job.stop = null; resolve(true) }
         const now = Date.now()
         for (const movie of movies) waiting.set(movie.id, movie)
-        const toFetch = []
+        const toFetch = [], fromCache = []
         for (const movie of movies) {
           const cached = details.get(movie.id)
-          if (cached && now - cached.at <= DETAIL_TTL) { use.applyDetail({...cached.info}); done(movie) }
+          if (cached && now - cached.at <= DETAIL_TTL) fromCache.push([movie, cached.info])
           else toFetch.push(movie.id)
+        }
+        const applyCached = async function() {
+          const breathe = createSlicer()
+          for (const [movie, info] of fromCache) {
+            await breathe()
+            if (job.cancelled || !waiting.has(movie.id)) continue
+            use.applyDetail({...info}); done(movie)
+          }
         }
         source = new ThumbInfo(io.request, Math.min(CONCURRENCY, Number(config.thumbInfoConcurrency.value) || CONCURRENCY))
         job.stop = stop
@@ -283,6 +320,7 @@
           done(movie)
         })
         source.request(toFetch)
+        applyCached()
       })
     }
 
