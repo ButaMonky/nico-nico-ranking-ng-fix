@@ -9,14 +9,16 @@
   //         openVideos は「この分だけ見る」の一覧。ページのカードは戻さず、サムネイルと題名と数字だけを
   //         少しずつ描くので、何千本あっても重くならない。
   // 【定義する名前】NgOwnerList
+  //         退会などでユーザー情報が無く、名前も手元に無い投稿者は、動画の広告情報に残る名前を使う。
+  //         見えている行の分だけ、同時2件まで取り、取れた名前はフォロワー数と一緒に保存する。
   // 【注意】フォロワー数の取得は同時3件まで。取れた結果は端末に1日保存して使い回す。
   //         警告がオンなら、隠した投稿者の分はページを開いたときにも取りに行く。
   //         断られたら（403/429）10分は通信しない。チャンネルは取得できない。
   // ────────────────────────────────────────────────────────────
   var NgOwnerList = (function() {
     const CACHE_MS = 24 * 3600000, CACHE_MAX = 3000, BLOCK_MS = 10 * 60000, KEY = 'followerCache'
-    const cache = new Map()   // ユーザーID -> {followers, name, icon, at}（followers が null は退会など）
-    let queue = null, store = null, ready = Promise.resolve(), saveTimer = null, blockedUntil = 0
+    const cache = new Map()   // ユーザーID -> {followers, name, icon, at, searched}（followers が null は退会など。searched は広告情報を調べ終えた印）
+    let queue = null, nameQueue = null, store = null, ready = Promise.resolve(), saveTimer = null, blockedUntil = 0, nameBlockedUntil = 0
     const PARKED_LABEL = {movieId:'動画ID', verdictCache:'前にNGと判定', title:'タイトル', advanced:'組み合わせ'}
     const CSS = `
 .nrn-ui-sheet.nrn-ol { width:min(860px, calc(100vw - 24px)); display:flex; flex-direction:column; overflow:hidden; }
@@ -155,13 +157,14 @@
         icon:typeof user.icons?.small === 'string' ? user.icons.small : '', at:Date.now()}
     }
     const fresh = id => { const v = cache.get(id); return v && Date.now() - v.at < CACHE_MS ? v : null }
-    // 保存形式: {ID: [フォロワー数, 名前, アイコン, 取得時刻]}
+    const saveSoon = () => { if (saveTimer === null) saveTimer = setTimeout(save, 1000) }
+    // 保存形式: {ID: [フォロワー数, 名前, アイコン, 取得時刻, 広告情報を調べ終えたら1]}
     async function read() {
       try {
         for (const [id, v] of Object.entries(JSON.parse(await store.get(KEY, '') || '{}'))) {
           if (!Array.isArray(v) || !(Date.now() - v[3] < CACHE_MS)) continue
           const old = cache.get(id)
-          if (!old || old.at < v[3]) cache.set(id, {followers:v[0], name:v[1], icon:v[2], at:v[3]})
+          if (!old || old.at < v[3] || (old.at === v[3] && !old.searched && v[4])) cache.set(id, {followers:v[0], name:v[1], icon:v[2], at:v[3], searched:Boolean(v[4])})
         }
       } catch (e) {}
     }
@@ -170,7 +173,7 @@
       if (!store) return
       await read()   // ほかのタブが保存した分を消さない
       const rows = [...cache].filter(([id]) => fresh(id)).sort((a, b) => b[1].at - a[1].at).slice(0, CACHE_MAX)
-      try { await store.set(KEY, JSON.stringify(Object.fromEntries(rows.map(([id, v]) => [id, [v.followers, v.name, v.icon, v.at]])))) } catch (e) {}
+      try { await store.set(KEY, JSON.stringify(Object.fromEntries(rows.map(([id, v]) => [id, [v.followers, v.name, v.icon, v.at, ...(v.searched ? [1] : [])]])))) } catch (e) {}
     }
     function attach(get, set) {
       store = {get, set}
@@ -186,12 +189,41 @@
         try {
           const value = await lookup(id)
           cache.set(id, value)
-          if (saveTimer === null) saveTimer = setTimeout(save, 1000)
+          saveSoon()
           return value
         } catch (error) {
           if (error.status === 403 || error.status === 429) blockedUntil = Date.now() + BLOCK_MS
           throw error
         }
+      }, signal ? {signal} : undefined)
+    }
+    // 退会した投稿者はユーザー情報APIが404になる。名前は動画の広告情報（nicoad）に残っていることがある。
+    // 持ち主のIDが一致する答えだけを使う。記録の無い動画もあるので、3本まで試す。
+    const needsName = (id, name) => { const v = fresh(id); return Boolean(v && v.followers === null && !v.name && !v.searched && !name) }
+    function deletedNameOf(id, videoIds, signal) {
+      nameQueue = nameQueue || Network.createQueue(2)
+      return nameQueue('name:' + id, async () => {
+        const value = fresh(id)
+        if (!value || value.name || value.searched) return value
+        for (const videoId of videoIds.filter(v => /^(sm|nm|so)[0-9]+$/.test(v)).slice(0, 3)) {
+          if (Date.now() < nameBlockedUntil) throw new Error('blocked')
+          const res = await Network.fetchResponse('https://api.nicoad.nicovideo.jp/v1/contents/video/' + videoId,
+            {credentials:'omit', signal}, 8000)
+          if (res.status === 404) continue
+          if (!res.ok) {
+            if (res.status === 403 || res.status === 429) nameBlockedUntil = Date.now() + BLOCK_MS
+            throw new Error('HTTP ' + res.status)
+          }
+          const data = (await res.json())?.data
+          if (data?.ownerId == null || OwnerId.canonical(data.ownerId) !== id) continue
+          if (typeof data.ownerName !== 'string' || !data.ownerName.trim()) continue
+          value.name = data.ownerName
+          value.icon = imageUrl(data.ownerIcon)
+          break
+        }
+        value.searched = true
+        saveSoon()
+        return value
       }, signal ? {signal} : undefined)
     }
     const threshold = config => { const n = Number(config.followerWarnThreshold?.value); return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 10 }
@@ -270,7 +302,8 @@
       const add = (id, title, owner, facts) => {
         if (seen.has(id)) return
         seen.add(id)
-        const video = {id, title:title || id, owner:owner?.name && !/^(user|ch):[0-9]+$/.test(owner.name) ? owner.name : ''}
+        const saved = owner?.type === 'user' && owner.id != null ? fresh(OwnerId.canonical(owner.id))?.name : ''
+        const video = {id, title:title || id, owner:owner?.name && !/^(user|ch):[0-9]+$/.test(owner.name) ? owner.name : saved || ''}
         fill(video, facts)
         out.push(video)
       }
@@ -378,7 +411,7 @@
 
         // Esc や背景クリックで閉じられたときも、残りの取得と監視を止める
         const dispose = () => {
-          abort.abort(); observer.disconnect(); clearTimeout(timer); clearTimeout(sortTimer)
+          abort.abort(); observer.disconnect(); sight?.disconnect(); clearTimeout(timer); clearTimeout(sortTimer)
           for (const movie of watched) movie.off('contributorChanged', later)
           watched.clear()
         }
@@ -420,7 +453,12 @@
             : failed ? failed + '人のフォロワー数が取れませんでした。開き直すと再取得します' : ''
         }
         const paint = (row, value) => {
-          if (value?.name && !row.name) { row.name = value.name; row.link.textContent = value.name; row.show() }
+          if (value?.name && !row.name) {
+            row.name = value.name
+            row.link.textContent = value.name
+            if (value.followers === null) row.link.title = '広告情報に残る投稿者名（現在の名前とは異なる場合があります）'
+            row.show()
+          }
           if (value?.icon && value.icon !== row.icon) { row.icon = value.icon; showIcon(row) }
           row.followers.replaceChildren(row.type === 'channel' ? 'チャンネル'
             : !value ? '—' : value.followers === null ? '退会など' : h('b', {text:value.followers.toLocaleString('ja-JP')}),
@@ -431,14 +469,33 @@
         const want = row => {
           if (row.type !== 'user' || stopped || row.elem.hidden || row.asked) return
           row.asked = true
-          if (fresh(row.id)) { paint(row, fresh(row.id)); return }
+          if (fresh(row.id)) { paint(row, fresh(row.id)); wantName(row); return }
           waiting++
-          followersOf(row.id, abort.signal).then(value => { if (!abort.signal.aborted) paint(row, value) }, () => {
+          followersOf(row.id, abort.signal).then(value => { if (!abort.signal.aborted) { paint(row, value); wantName(row) } }, () => {
             if (abort.signal.aborted) return
             failed++
             // 断られたときは、残りを送らない
             if (blocked()) { stopped = true; abort.abort() }
           }).finally(() => { waiting--; status(); autoSort() })
+        }
+        // 名前の無い退会者は、行が見えてから広告情報を調べる
+        const seenRows = new WeakSet()
+        const Seen = doc.defaultView.IntersectionObserver
+        const sight = Seen ? new Seen(entries => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue
+            sight.unobserve(entry.target)
+            seenRows.add(entry.target)
+            const row = [...byKey.values()].find(r => r.elem === entry.target)
+            if (row) wantName(row)
+          }
+        }, {root:list, rootMargin:'200px'}) : null
+        const wantName = row => {
+          if (row.askedName || row.elem.hidden || row.type !== 'user' || !needsName(row.id, row.name)) return
+          if (sight && !seenRows.has(row.elem)) { sight.observe(row.elem); return }
+          row.askedName = true
+          deletedNameOf(row.id, topVideos(row.videos).map(v => v.id), abort.signal)
+            .then(value => { if (!abort.signal.aborted) paint(row, value) }, () => {})
         }
         const create = data => {
           const row = Object.assign({}, data, {videos:[...data.videos], reasons:new Set(data.reasons)})
@@ -551,5 +608,5 @@
         ready.then(() => { loaded = true; for (const row of byKey.values()) want(row); status(); autoSort() })
       })
     }
-    return {open, openVideos, collect, watch, attach, followersOf, _reset:() => { cache.clear(); blockedUntil = 0 }}
+    return {open, openVideos, collect, watch, attach, followersOf, _reset:() => { cache.clear(); blockedUntil = 0; nameBlockedUntil = 0 }}
   })()
