@@ -6,7 +6,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.37
+// @version      161.42
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -210,7 +210,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.37'
+  var NRN_VERSION = '161.42'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -2097,11 +2097,11 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       },
       tag: {
         label:'タグ', type:'set',
-        operators:['contains','notContains','exists','notExists']
+        operators:['contains','notContains','includes','notIncludes','exists','notExists']
       },
       lockedTag: {
         label:'🔒 タグロック', type:'set',
-        operators:['contains','notContains','exists','notExists']
+        operators:['contains','notContains','includes','notIncludes','exists','notExists']
       },
       title: {
         label:'タイトル', type:'text',
@@ -2240,6 +2240,8 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       notContains:{label:'含まない', needsValue:true},
       exists:{label:'存在する', needsValue:false},
       notExists:{label:'存在しない', needsValue:false},
+      includes:{label:'部分一致で含む', needsValue:true},
+      notIncludes:{label:'部分一致で含まない', needsValue:true},
       withinDays:{label:'日以内', needsValue:true},
       olderDays:{label:'日より前', needsValue:true},
       isTrue:{label:'一致する', needsValue:false},
@@ -2389,7 +2391,9 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         var checked = field === 'followerCount' ? movie._nrnFollowersOwner : movie._nrnVideoCountOwner
         var owner = usableContributor(movie)
         var stale = checked != null && (!owner || checked !== String(owner.id))
-        return !stale && (!owner || owner.type === 'user') && Number.isSafeInteger(movie[key]) && movie[key] >= 0
+        // 161.41: この動画の投稿者なのに本数0はあり得ない（一覧が非公開など）。分からない扱いにする
+        var least = field === 'ownerVideoCount' ? 1 : 0
+        return !stale && (!owner || owner.type === 'user') && Number.isSafeInteger(movie[key]) && movie[key] >= least
           ? movie[key] : {__notReady:true}
       }
       if (field === 'commentRate' || field === 'likeRate') {
@@ -2557,6 +2561,10 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         var values = Array.isArray(actual) ? actual.map(normalizeText) : []
         if (operator === 'contains') return Boolean(expectedText) && values.includes(expectedText)
         if (operator === 'notContains') return Boolean(expectedText) && !values.includes(expectedText)
+        // 161.41: 部分一致。どれか1個のタグ名の一部に入っていれば当たり
+        var part = values.some(function(v) { return v.includes(expectedText) })
+        if (operator === 'includes') return Boolean(expectedText) && part
+        if (operator === 'notIncludes') return Boolean(expectedText) && !part
         return false
       }
 
@@ -2683,9 +2691,13 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         if (node.field === 'tag') {
           if (node.operator === 'contains') operatorLabel = '指定したタグ名がある（完全一致）'
           else if (node.operator === 'notContains') operatorLabel = '指定したタグ名がない（完全一致）'
+          else if (node.operator === 'includes') operatorLabel = '指定した文字を含むタグがある（部分一致）'
+          else if (node.operator === 'notIncludes') operatorLabel = '指定した文字を含むタグがない（部分一致）'
         } else if (node.field === 'lockedTag') {
           if (node.operator === 'contains') operatorLabel = '指定した🔒タグロック名がある（完全一致）'
           else if (node.operator === 'notContains') operatorLabel = '指定した🔒タグロック名がない（完全一致）'
+          else if (node.operator === 'includes') operatorLabel = '指定した文字を含む🔒タグロックがある（部分一致）'
+          else if (node.operator === 'notIncludes') operatorLabel = '指定した文字を含む🔒タグロックがない（部分一致）'
         } else if (node.field === 'registeredAt') {
           if (node.operator === 'gte') operatorLabel = 'がこの日以降'
           else if (node.operator === 'lte') operatorLabel = 'がこの日以前'
@@ -6207,6 +6219,8 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         // タグ系は配列中の「タグ名1個」との完全一致。
         // タイトル/説明文/投稿者名/動画IDは通常の文字列比較。
         if (field === 'tag') {
+          if (operator === 'includes') return '入力した文字を含むタグがある（部分一致）'
+          if (operator === 'notIncludes') return '入力した文字を含むタグがない（部分一致）'
           if (operator === 'contains') return '指定したタグ名がある（完全一致）'
           if (operator === 'notContains') return '指定したタグ名がない（完全一致）'
           if (operator === 'exists') return 'タグが1個以上ある'
@@ -6214,6 +6228,8 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         }
 
         if (field === 'lockedTag') {
+          if (operator === 'includes') return '入力した文字を含む🔒タグロックがある（部分一致）'
+          if (operator === 'notIncludes') return '入力した文字を含む🔒タグロックがない（部分一致）'
           if (operator === 'contains') return '指定した🔒タグロック名がある（完全一致）'
           if (operator === 'notContains') return '指定した🔒タグロック名がない（完全一致）'
           if (operator === 'exists') return '🔒タグロックが1個以上ある'
@@ -6289,6 +6305,10 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         if (field === 'pageKind') return 'いま開いている画面の種類で判定します（動画の情報ではありません）。例：「ランキングではない」を組み合わせると、ランキングではこのルールを使いません。画面に左右されるルールはNG記憶に残しません。'
         if (field === 'searchText') return 'いま検索しているキーワード、またはタグ検索のタグで判定します。ランキングではトレンドタグで絞っているときのタグです。別の界隈で巻き込まないよう、ルールを使う検索を限定できます。NG記憶には残しません。'
         if (field === 'genre') return '投稿者が設定した動画のジャンル（検索のフィルタと同じ16種類＋未設定）で判定します。動画情報の取得後に判定します。'
+        if ((field === 'tag' || field === 'lockedTag') && (operator === 'includes' || operator === 'notIncludes')) {
+          return (field === 'tag' ? '' : 'ロック済みタグだけを対象に、') + '入力した文字がタグ名の一部に入っているタグが'
+            + (operator === 'includes' ? '1個以上ある' : '1個もない') + '場合に一致します。例：「実況」は「ゲーム実況」にも当たります。'
+        }
         if (field === 'tag' && operator === 'contains')
           return '動画に付いているタグの中に、入力したタグ名と完全に同じタグが1個以上ある場合に一致します。部分一致ではありません。'
         if (field === 'tag' && operator === 'notContains')
@@ -6311,7 +6331,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
           return '文字列全体が完全一致しない場合に一致します。'
 
         if (field === 'followerCount') return '投稿者のフォロワー数で判定します。必要な動画の投稿者だけ調べ、1日保存します。チャンネル・退会・取得できないときは判定保留で、このルールではNGにしません。フォロワーは水増しもできる点に注意してください。'
-        if (field === 'ownerVideoCount') return '投稿者が公開している動画の本数で判定します。必要な動画の投稿者だけ調べ、1日保存します。チャンネル・退会・取得できないときは判定保留で、このルールではNGにしません。'
+        if (field === 'ownerVideoCount') return '投稿者が公開している動画の本数で判定します。必要な動画の投稿者だけ調べ、1日保存します。チャンネル・取得できないとき・本数が0と返るときは判定保留で、このルールではNGにしません。'
         if (field === 'commentRate' || field === 'likeRate') return '再生数に対する割合（%）で判定します。再生が少ない動画は割合が大きくぶれるので、「再生数が○以上」と組み合わせるのがおすすめです。再生0は判定保留です。キーワード検索とタグ検索の画面で使えます。'
         if (field === 'registeredAt') return '動画の投稿日時（日本時間）で判定します。日付はその日を含みます。キーワード検索とタグ検索の画面で使えます。'
         if (field === 'userId' && ['gt','gte','lt','lte'].includes(operator)) return 'ユーザーIDの数字はアカウントを作った順です。たとえば「以上」にすると、その番号より後に作られた新しいアカウントに一致します。'
@@ -7524,8 +7544,8 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
       let t
       switch (c.field) {
         case 'registeredAt': t = '投稿日時が' + ({gte:v + '以降', lte:v + '以前', withinDays:v + '日以内', olderDays:v + '日より前'}[c.operator] || v); break
-        case 'tag': t = c.operator === 'contains' ? 'タグ「' + v + '」がある' : c.operator === 'notContains' ? 'タグ「' + v + '」がない' : c.operator === 'exists' ? 'タグがある' : 'タグがない'; break
-        case 'lockedTag': t = c.operator === 'contains' ? 'ロックされたタグ「' + v + '」がある' : c.operator === 'notContains' ? 'ロックされたタグ「' + v + '」がない' : c.operator === 'exists' ? 'ロックされたタグがある' : 'ロックされたタグがない'; break
+        case 'tag': t = c.operator === 'includes' ? '「' + v + '」を含むタグがある' : c.operator === 'notIncludes' ? '「' + v + '」を含むタグがない' : c.operator === 'contains' ? 'タグ「' + v + '」がある' : c.operator === 'notContains' ? 'タグ「' + v + '」がない' : c.operator === 'exists' ? 'タグがある' : 'タグがない'; break
+        case 'lockedTag': t = c.operator === 'includes' ? '「' + v + '」を含むロックされたタグがある' : c.operator === 'notIncludes' ? '「' + v + '」を含むロックされたタグがない' : c.operator === 'contains' ? 'ロックされたタグ「' + v + '」がある' : c.operator === 'notContains' ? 'ロックされたタグ「' + v + '」がない' : c.operator === 'exists' ? 'ロックされたタグがある' : 'ロックされたタグがない'; break
         case 'pageKind': {
           const name = (AdvancedNgRules.PAGE_KINDS.find(k => k[0] === c.value) || [0, v])[1]
           t = '見ている画面が' + name + (c.operator === 'neq' ? 'ではない' : ''); break

@@ -115,8 +115,8 @@
       let t
       switch (c.field) {
         case 'registeredAt': t = '投稿日時が' + ({gte:v + '以降', lte:v + '以前', withinDays:v + '日以内', olderDays:v + '日より前'}[c.operator] || v); break
-        case 'tag': t = c.operator === 'contains' ? 'タグ「' + v + '」がある' : c.operator === 'notContains' ? 'タグ「' + v + '」がない' : c.operator === 'exists' ? 'タグがある' : 'タグがない'; break
-        case 'lockedTag': t = c.operator === 'contains' ? 'ロックされたタグ「' + v + '」がある' : c.operator === 'notContains' ? 'ロックされたタグ「' + v + '」がない' : c.operator === 'exists' ? 'ロックされたタグがある' : 'ロックされたタグがない'; break
+        case 'tag': t = c.operator === 'includes' ? '「' + v + '」を含むタグがある' : c.operator === 'notIncludes' ? '「' + v + '」を含むタグがない' : c.operator === 'contains' ? 'タグ「' + v + '」がある' : c.operator === 'notContains' ? 'タグ「' + v + '」がない' : c.operator === 'exists' ? 'タグがある' : 'タグがない'; break
+        case 'lockedTag': t = c.operator === 'includes' ? '「' + v + '」を含むロックされたタグがある' : c.operator === 'notIncludes' ? '「' + v + '」を含むロックされたタグがない' : c.operator === 'contains' ? 'ロックされたタグ「' + v + '」がある' : c.operator === 'notContains' ? 'ロックされたタグ「' + v + '」がない' : c.operator === 'exists' ? 'ロックされたタグがある' : 'ロックされたタグがない'; break
         case 'pageKind': {
           const name = (AdvancedNgRules.PAGE_KINDS.find(k => k[0] === c.value) || [0, v])[1]
           t = '見ている画面が' + name + (c.operator === 'neq' ? 'ではない' : ''); break
