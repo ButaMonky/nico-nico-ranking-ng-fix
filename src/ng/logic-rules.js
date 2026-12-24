@@ -46,11 +46,11 @@
       },
       tag: {
         label:'タグ', type:'set',
-        operators:['contains','notContains','exists','notExists']
+        operators:['contains','notContains','includes','notIncludes','exists','notExists']
       },
       lockedTag: {
         label:'🔒 タグロック', type:'set',
-        operators:['contains','notContains','exists','notExists']
+        operators:['contains','notContains','includes','notIncludes','exists','notExists']
       },
       title: {
         label:'タイトル', type:'text',
@@ -189,6 +189,8 @@
       notContains:{label:'含まない', needsValue:true},
       exists:{label:'存在する', needsValue:false},
       notExists:{label:'存在しない', needsValue:false},
+      includes:{label:'部分一致で含む', needsValue:true},
+      notIncludes:{label:'部分一致で含まない', needsValue:true},
       withinDays:{label:'日以内', needsValue:true},
       olderDays:{label:'日より前', needsValue:true},
       isTrue:{label:'一致する', needsValue:false},
@@ -338,7 +340,9 @@
         var checked = field === 'followerCount' ? movie._nrnFollowersOwner : movie._nrnVideoCountOwner
         var owner = usableContributor(movie)
         var stale = checked != null && (!owner || checked !== String(owner.id))
-        return !stale && (!owner || owner.type === 'user') && Number.isSafeInteger(movie[key]) && movie[key] >= 0
+        // 161.41: この動画の投稿者なのに本数0はあり得ない（一覧が非公開など）。分からない扱いにする
+        var least = field === 'ownerVideoCount' ? 1 : 0
+        return !stale && (!owner || owner.type === 'user') && Number.isSafeInteger(movie[key]) && movie[key] >= least
           ? movie[key] : {__notReady:true}
       }
       if (field === 'commentRate' || field === 'likeRate') {
@@ -506,6 +510,10 @@
         var values = Array.isArray(actual) ? actual.map(normalizeText) : []
         if (operator === 'contains') return Boolean(expectedText) && values.includes(expectedText)
         if (operator === 'notContains') return Boolean(expectedText) && !values.includes(expectedText)
+        // 161.41: 部分一致。どれか1個のタグ名の一部に入っていれば当たり
+        var part = values.some(function(v) { return v.includes(expectedText) })
+        if (operator === 'includes') return Boolean(expectedText) && part
+        if (operator === 'notIncludes') return Boolean(expectedText) && !part
         return false
       }
 
@@ -632,9 +640,13 @@
         if (node.field === 'tag') {
           if (node.operator === 'contains') operatorLabel = '指定したタグ名がある（完全一致）'
           else if (node.operator === 'notContains') operatorLabel = '指定したタグ名がない（完全一致）'
+          else if (node.operator === 'includes') operatorLabel = '指定した文字を含むタグがある（部分一致）'
+          else if (node.operator === 'notIncludes') operatorLabel = '指定した文字を含むタグがない（部分一致）'
         } else if (node.field === 'lockedTag') {
           if (node.operator === 'contains') operatorLabel = '指定した🔒タグロック名がある（完全一致）'
           else if (node.operator === 'notContains') operatorLabel = '指定した🔒タグロック名がない（完全一致）'
+          else if (node.operator === 'includes') operatorLabel = '指定した文字を含む🔒タグロックがある（部分一致）'
+          else if (node.operator === 'notIncludes') operatorLabel = '指定した文字を含む🔒タグロックがない（部分一致）'
         } else if (node.field === 'registeredAt') {
           if (node.operator === 'gte') operatorLabel = 'がこの日以降'
           else if (node.operator === 'lte') operatorLabel = 'がこの日以前'

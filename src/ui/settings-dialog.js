@@ -328,6 +328,8 @@
         // タグ系は配列中の「タグ名1個」との完全一致。
         // タイトル/説明文/投稿者名/動画IDは通常の文字列比較。
         if (field === 'tag') {
+          if (operator === 'includes') return '入力した文字を含むタグがある（部分一致）'
+          if (operator === 'notIncludes') return '入力した文字を含むタグがない（部分一致）'
           if (operator === 'contains') return '指定したタグ名がある（完全一致）'
           if (operator === 'notContains') return '指定したタグ名がない（完全一致）'
           if (operator === 'exists') return 'タグが1個以上ある'
@@ -335,6 +337,8 @@
         }
 
         if (field === 'lockedTag') {
+          if (operator === 'includes') return '入力した文字を含む🔒タグロックがある（部分一致）'
+          if (operator === 'notIncludes') return '入力した文字を含む🔒タグロックがない（部分一致）'
           if (operator === 'contains') return '指定した🔒タグロック名がある（完全一致）'
           if (operator === 'notContains') return '指定した🔒タグロック名がない（完全一致）'
           if (operator === 'exists') return '🔒タグロックが1個以上ある'
@@ -410,6 +414,10 @@
         if (field === 'pageKind') return 'いま開いている画面の種類で判定します（動画の情報ではありません）。例：「ランキングではない」を組み合わせると、ランキングではこのルールを使いません。画面に左右されるルールはNG記憶に残しません。'
         if (field === 'searchText') return 'いま検索しているキーワード、またはタグ検索のタグで判定します。ランキングではトレンドタグで絞っているときのタグです。別の界隈で巻き込まないよう、ルールを使う検索を限定できます。NG記憶には残しません。'
         if (field === 'genre') return '投稿者が設定した動画のジャンル（検索のフィルタと同じ16種類＋未設定）で判定します。動画情報の取得後に判定します。'
+        if ((field === 'tag' || field === 'lockedTag') && (operator === 'includes' || operator === 'notIncludes')) {
+          return (field === 'tag' ? '' : 'ロック済みタグだけを対象に、') + '入力した文字がタグ名の一部に入っているタグが'
+            + (operator === 'includes' ? '1個以上ある' : '1個もない') + '場合に一致します。例：「実況」は「ゲーム実況」にも当たります。'
+        }
         if (field === 'tag' && operator === 'contains')
           return '動画に付いているタグの中に、入力したタグ名と完全に同じタグが1個以上ある場合に一致します。部分一致ではありません。'
         if (field === 'tag' && operator === 'notContains')
@@ -432,7 +440,7 @@
           return '文字列全体が完全一致しない場合に一致します。'
 
         if (field === 'followerCount') return '投稿者のフォロワー数で判定します。必要な動画の投稿者だけ調べ、1日保存します。チャンネル・退会・取得できないときは判定保留で、このルールではNGにしません。フォロワーは水増しもできる点に注意してください。'
-        if (field === 'ownerVideoCount') return '投稿者が公開している動画の本数で判定します。必要な動画の投稿者だけ調べ、1日保存します。チャンネル・退会・取得できないときは判定保留で、このルールではNGにしません。'
+        if (field === 'ownerVideoCount') return '投稿者が公開している動画の本数で判定します。必要な動画の投稿者だけ調べ、1日保存します。チャンネル・取得できないとき・本数が0と返るときは判定保留で、このルールではNGにしません。'
         if (field === 'commentRate' || field === 'likeRate') return '再生数に対する割合（%）で判定します。再生が少ない動画は割合が大きくぶれるので、「再生数が○以上」と組み合わせるのがおすすめです。再生0は判定保留です。キーワード検索とタグ検索の画面で使えます。'
         if (field === 'registeredAt') return '動画の投稿日時（日本時間）で判定します。日付はその日を含みます。キーワード検索とタグ検索の画面で使えます。'
         if (field === 'userId' && ['gt','gte','lt','lte'].includes(operator)) return 'ユーザーIDの数字はアカウントを作った順です。たとえば「以上」にすると、その番号より後に作られた新しいアカウントに一致します。'
