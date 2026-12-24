@@ -30,10 +30,55 @@
         })
       }
       var clear = function() { clearTimeout(timer); timer = null }
+      // 161.42: stop() は前の画面に付けた非表示やぼかしも外すが、本家が次の結果を
+      // 描くまで前のカードは画面に残る。その間は同じ見た目のまま押さえておく。
+      // page.dispose() が消す data-nrn-* とは別の属性名にする。
+      var HOLD = 'data-nrnhold', held = new Map(), holdTimer = null, holdStyle = null
+      var prepare = null, unprepare = null, fallbackTimer = null, observer = null
+      var videoId = function(node) { return node.getAttribute('data-decoration-video-id') }
+      var release = function(node) { node.removeAttribute(HOLD); held.delete(node) }
+      var releaseAll = function() {
+        clearTimeout(holdTimer); holdTimer = null
+        for (var node of Array.from(held.keys())) release(node)
+      }
+      // 別の動画に使い回された・画面から外れたカードはすぐ解放する（描画前に動く）。
+      var releaseChanged = function() {
+        for (var [node, id] of held) if (!node.isConnected || videoId(node) !== id) release(node)
+      }
+      var stopHoldingLook = function() {
+        var looks = []
+        for (var node of document.querySelectorAll('[data-decoration-video-id], .nrn-hide')) {
+          var look = held.has(node) ? node.getAttribute(HOLD)
+            : !node.getClientRects().length ? 'hide'
+            : node.classList.contains('nrn-ng-blur') ? 'blur'
+            : node.classList.contains('nrn-ng-faded') ? 'faded' : null
+          if (look) looks.push([node, look])
+        }
+        stop()
+        // 後片付けで起きた自分のDOM変更を「次の結果が描かれた」と数えない。
+        observer?.takeRecords()
+        if (!looks.length) return
+        if (!holdStyle?.isConnected) {
+          holdStyle = document.createElement('style')
+          holdStyle.id = 'nrn-hold-style'
+          holdStyle.textContent = '[' + HOLD + '="hide"] { display:none !important; }'
+            + '[' + HOLD + '="blur"] :is(img, video) { filter:blur(10px) !important; }'
+            + '[' + HOLD + '="blur"] :is(p, h2, h3, [class*="title"]) { filter:blur(4px); }'
+            + '[' + HOLD + '="faded"] { opacity:.4; }'
+          ;(document.head || document.documentElement).appendChild(holdStyle)
+        }
+        for (var [el, kind] of looks) { el.setAttribute(HOLD, kind); held.set(el, videoId(el)) }
+        clearTimeout(holdTimer)
+        // 結果が描き替わらない移動でも、押さえたままにはしない。
+        holdTimer = setTimeout(releaseAll, 10000)
+      }
+      var dropPrepared = function() { unprepare?.(); unprepare = null }
       var begin = function() {
         clear()
         if (!armed || !enabled || !supported()) return
         var token = generation
+        // 新しい結果に差し替わっていれば、解析を待たずに隠せるものを先に隠す。
+        if (!unprepare && !sameCards(previous, cards())) unprepare = prepare?.() || null
         // React may commit after its history update. Wait for changed results, then
         // coalesce that commit. Zero results is also a valid mounted route.
         timer = setTimeout(function() {
@@ -42,7 +87,12 @@
           activeKey = key(location.href)
           displayedKey = activeKey
           suspended = false
+          // ここから start() の終わりまで描画は入らない。
+          clearTimeout(fallbackTimer)
+          releaseAll()
+          NgVerdictCache.rescan()
           start()
+          dropPrepared()
           previous = cards()
         }, 100)
       }
@@ -52,9 +102,11 @@
         lastHref = href
         clearTimeout(refreshTimer); refreshTimer = null
         if (!armed) return
-        if (!enabled) { generation++; clear(); stop(); previous = []; activeKey = ''; return }
+        if (!enabled) { generation++; clear(); dropPrepared(); releaseAll(); stop(); previous = []; activeKey = ''; return }
         generation++
         clear()
+        clearTimeout(fallbackTimer)
+        dropPrepared()
         // ZenzaWatch replaces history while leaving the search DOM mounted.
         if (/^\/watch\//.test(location.pathname) && previous.length
             && previous.every(function(row) { return row.node.isConnected })) {
@@ -66,11 +118,13 @@
           suspended = false
           return
         }
-        stop()
+        stopHoldingLook()
         activeKey = ''
         suspended = false
         if (!supported()) { previous = []; activeKey = ''; return }
         if (nextKey === displayedKey || !sameCards(previous, cards())) begin()
+        // 結果が描き替わらない移動（同じ一覧のまま）では、少し待ってから始め直す。
+        else fallbackTimer = setTimeout(begin, 5000)
         // Identical/reused results are recognized by a native DOM commit below.
       }
       ;['pushState', 'replaceState'].forEach(function(name) {
@@ -83,12 +137,13 @@
       })
       window.addEventListener('popstate', changed)
       setInterval(changed, 250)
-      var observer = new MutationObserver(function(records) {
+      observer = new MutationObserver(function(records) {
+        releaseChanged()
         if (!armed || !enabled) return
         changed()
         if (!supported()) {
           if (suspended && previous.some(function(row) { return !row.node.isConnected })) {
-            stop(); suspended = false; previous = []; activeKey = ''
+            stopHoldingLook(); suspended = false; previous = []; activeKey = ''
           }
           return
         }
@@ -126,9 +181,10 @@
         enabled = opts.enabled !== false
         if (opts.start) start = opts.start
         if (opts.stop) stop = opts.stop
+        if (opts.prepare) prepare = opts.prepare
         if (!armed) { activeKey = key(location.href); displayedKey = activeKey; previous = cards(); armed = true }
         lastHref = location.href
-        if (!enabled) clear()
+        if (!enabled) { clear(); dropPrepared(); releaseAll() }
         if (!wasEnabled && enabled && key(location.href) !== activeKey) {
           generation++; stop(); begin()
         }

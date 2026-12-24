@@ -6,7 +6,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.41
+// @version      161.42
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -210,7 +210,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.41'
+  var NRN_VERSION = '161.42'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -3071,6 +3071,12 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
     // hidden, so pages where nothing is hidden (e.g. watch) stay untouched.
     let ensureStyleFn = null
 
+    // 161.42: ページ移動で残ったカードを、開始し直す前にもう一度隠す
+    const rescan = function() {
+      if (!early || early.off || !supportedPath() || !early.doc.body) return
+      mark(early.doc.body, early.hidden, early.rules)
+    }
+
     // Called at document-start with synchronous GM_getValue. Hides cached NG
     // cards as React/SSR inserts them, before their first paint. Never
     // deletes anything: settings read here are not yet authoritative.
@@ -3106,10 +3112,17 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         }
         ensureStyleFn = ensureStyle
         const observer = new MutationObserver(function(records) {
-          if (!supportedPath()) return
-          for (const r of records) for (const n of r.addedNodes) mark(n, early.hidden, early.rules)
+          if (early.off || !supportedPath()) return
+          for (const r of records) {
+            // 161.42: 本家がカードを別の動画に使い回したときも描画前に見直す
+            if (r.type === 'attributes') {
+              if (r.oldValue === r.target.getAttribute(r.attributeName)) continue
+              r.target.removeAttribute(PREHIDE_ATTR); mark(r.target, early.hidden, early.rules)
+            }
+            else for (const n of r.addedNodes) mark(n, early.hidden, early.rules)
+          }
         })
-        observer.observe(doc, {childList:true, subtree:true})
+        observer.observe(doc, {childList:true, subtree:true, attributes:true, attributeOldValue:true, attributeFilter:['data-decoration-video-id']})
         early = {observer, hidden, rules, doc}
         if (doc.body) mark(doc.body, hidden, rules)
         return true
@@ -3216,7 +3229,10 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         const idx = indexFor(config)
         dropRemovedGroups(config)
         if (!early) return
-        if (!enabled() || config.ngMovieVisible.value) { stopEarly(); return }
+        if (!enabled()) { stopEarly(); return }
+        // 161.42: 「NG動画を表示」の間は休むだけにして、戻したら描画前の非表示も戻す
+        early.off = Boolean(config.ngMovieVisible.value)
+        if (early.off) { releaseAll(early.doc); return }
         const next = currentValid(idx)
         early.rules = domRulesFromConfig(config)
         for (const el of early.doc.querySelectorAll('[' + PREHIDE_ATTR + ']')) {
@@ -3356,7 +3372,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
     }
 
     return {
-      KEY, ENABLED_KEY, PREHIDE_ATTR, CSS, MAX_ENTRIES,
+      KEY, ENABLED_KEY, PREHIDE_ATTR, CSS, MAX_ENTRIES, rescan,
       onSaved, sharedIds, remember, has, scopedKeys, installEarly, attach, track, candidateReason, clear, stopEarly, groupSummary, countFor, countForRule, entries, forget, reasonLabel,
       reasonOf, valid, indexFromConfig, indexFromRaw, parse, serialize, enforceCap, hash,
       get size() { return byId.size },
@@ -22765,10 +22781,55 @@ var CardActions = (function () {
         })
       }
       var clear = function() { clearTimeout(timer); timer = null }
+      // 161.42: stop() は前の画面に付けた非表示やぼかしも外すが、本家が次の結果を
+      // 描くまで前のカードは画面に残る。その間は同じ見た目のまま押さえておく。
+      // page.dispose() が消す data-nrn-* とは別の属性名にする。
+      var HOLD = 'data-nrnhold', held = new Map(), holdTimer = null, holdStyle = null
+      var prepare = null, unprepare = null, fallbackTimer = null, observer = null
+      var videoId = function(node) { return node.getAttribute('data-decoration-video-id') }
+      var release = function(node) { node.removeAttribute(HOLD); held.delete(node) }
+      var releaseAll = function() {
+        clearTimeout(holdTimer); holdTimer = null
+        for (var node of Array.from(held.keys())) release(node)
+      }
+      // 別の動画に使い回された・画面から外れたカードはすぐ解放する（描画前に動く）。
+      var releaseChanged = function() {
+        for (var [node, id] of held) if (!node.isConnected || videoId(node) !== id) release(node)
+      }
+      var stopHoldingLook = function() {
+        var looks = []
+        for (var node of document.querySelectorAll('[data-decoration-video-id], .nrn-hide')) {
+          var look = held.has(node) ? node.getAttribute(HOLD)
+            : !node.getClientRects().length ? 'hide'
+            : node.classList.contains('nrn-ng-blur') ? 'blur'
+            : node.classList.contains('nrn-ng-faded') ? 'faded' : null
+          if (look) looks.push([node, look])
+        }
+        stop()
+        // 後片付けで起きた自分のDOM変更を「次の結果が描かれた」と数えない。
+        observer?.takeRecords()
+        if (!looks.length) return
+        if (!holdStyle?.isConnected) {
+          holdStyle = document.createElement('style')
+          holdStyle.id = 'nrn-hold-style'
+          holdStyle.textContent = '[' + HOLD + '="hide"] { display:none !important; }'
+            + '[' + HOLD + '="blur"] :is(img, video) { filter:blur(10px) !important; }'
+            + '[' + HOLD + '="blur"] :is(p, h2, h3, [class*="title"]) { filter:blur(4px); }'
+            + '[' + HOLD + '="faded"] { opacity:.4; }'
+          ;(document.head || document.documentElement).appendChild(holdStyle)
+        }
+        for (var [el, kind] of looks) { el.setAttribute(HOLD, kind); held.set(el, videoId(el)) }
+        clearTimeout(holdTimer)
+        // 結果が描き替わらない移動でも、押さえたままにはしない。
+        holdTimer = setTimeout(releaseAll, 10000)
+      }
+      var dropPrepared = function() { unprepare?.(); unprepare = null }
       var begin = function() {
         clear()
         if (!armed || !enabled || !supported()) return
         var token = generation
+        // 新しい結果に差し替わっていれば、解析を待たずに隠せるものを先に隠す。
+        if (!unprepare && !sameCards(previous, cards())) unprepare = prepare?.() || null
         // React may commit after its history update. Wait for changed results, then
         // coalesce that commit. Zero results is also a valid mounted route.
         timer = setTimeout(function() {
@@ -22777,7 +22838,12 @@ var CardActions = (function () {
           activeKey = key(location.href)
           displayedKey = activeKey
           suspended = false
+          // ここから start() の終わりまで描画は入らない。
+          clearTimeout(fallbackTimer)
+          releaseAll()
+          NgVerdictCache.rescan()
           start()
+          dropPrepared()
           previous = cards()
         }, 100)
       }
@@ -22787,9 +22853,11 @@ var CardActions = (function () {
         lastHref = href
         clearTimeout(refreshTimer); refreshTimer = null
         if (!armed) return
-        if (!enabled) { generation++; clear(); stop(); previous = []; activeKey = ''; return }
+        if (!enabled) { generation++; clear(); dropPrepared(); releaseAll(); stop(); previous = []; activeKey = ''; return }
         generation++
         clear()
+        clearTimeout(fallbackTimer)
+        dropPrepared()
         // ZenzaWatch replaces history while leaving the search DOM mounted.
         if (/^\/watch\//.test(location.pathname) && previous.length
             && previous.every(function(row) { return row.node.isConnected })) {
@@ -22801,11 +22869,13 @@ var CardActions = (function () {
           suspended = false
           return
         }
-        stop()
+        stopHoldingLook()
         activeKey = ''
         suspended = false
         if (!supported()) { previous = []; activeKey = ''; return }
         if (nextKey === displayedKey || !sameCards(previous, cards())) begin()
+        // 結果が描き替わらない移動（同じ一覧のまま）では、少し待ってから始め直す。
+        else fallbackTimer = setTimeout(begin, 5000)
         // Identical/reused results are recognized by a native DOM commit below.
       }
       ;['pushState', 'replaceState'].forEach(function(name) {
@@ -22818,12 +22888,13 @@ var CardActions = (function () {
       })
       window.addEventListener('popstate', changed)
       setInterval(changed, 250)
-      var observer = new MutationObserver(function(records) {
+      observer = new MutationObserver(function(records) {
+        releaseChanged()
         if (!armed || !enabled) return
         changed()
         if (!supported()) {
           if (suspended && previous.some(function(row) { return !row.node.isConnected })) {
-            stop(); suspended = false; previous = []; activeKey = ''
+            stopHoldingLook(); suspended = false; previous = []; activeKey = ''
           }
           return
         }
@@ -22861,9 +22932,10 @@ var CardActions = (function () {
         enabled = opts.enabled !== false
         if (opts.start) start = opts.start
         if (opts.stop) stop = opts.stop
+        if (opts.prepare) prepare = opts.prepare
         if (!armed) { activeKey = key(location.href); displayedKey = activeKey; previous = cards(); armed = true }
         lastHref = location.href
-        if (!enabled) clear()
+        if (!enabled) { clear(); dropPrepared(); releaseAll() }
         if (!wasEnabled && enabled && key(location.href) !== activeKey) {
           generation++; stop(); begin()
         }
@@ -23005,8 +23077,17 @@ var CardActions = (function () {
             }
           }
         }
+        // 161.42: ページ移動では、前のページで表示済みの動画を開始前に隠しておく。
+        const prepare = function() {
+          if (!(ListPage.is(location) || SearchPage.is(location))) return null
+          if (!(/** @type {any} */ (config)).autoFillEnabled.value || /^\/ranking/.test(location.pathname)
+              || !ScreenScope.fillEnabled(config)) return null
+          const shown = ShownBefore.create(document, location.href)
+          shown.apply(true)
+          return shown.dispose
+        }
         const configure = function() {
-          window.__nrnConfigureSpaNavigationGuard?.({enabled:config.spaNavigationFix.value, start, stop})
+          window.__nrnConfigureSpaNavigationGuard?.({enabled:config.spaNavigationFix.value, start, stop, prepare})
         }
         config.spaNavigationFix.on('changed', configure)
         start()

@@ -134,8 +134,17 @@
             }
           }
         }
+        // 161.42: ページ移動では、前のページで表示済みの動画を開始前に隠しておく。
+        const prepare = function() {
+          if (!(ListPage.is(location) || SearchPage.is(location))) return null
+          if (!(/** @type {any} */ (config)).autoFillEnabled.value || /^\/ranking/.test(location.pathname)
+              || !ScreenScope.fillEnabled(config)) return null
+          const shown = ShownBefore.create(document, location.href)
+          shown.apply(true)
+          return shown.dispose
+        }
         const configure = function() {
-          window.__nrnConfigureSpaNavigationGuard?.({enabled:config.spaNavigationFix.value, start, stop})
+          window.__nrnConfigureSpaNavigationGuard?.({enabled:config.spaNavigationFix.value, start, stop, prepare})
         }
         config.spaNavigationFix.on('changed', configure)
         start()
