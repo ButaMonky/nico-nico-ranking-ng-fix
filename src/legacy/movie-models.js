@@ -125,6 +125,8 @@
         this._updateNg()
       },
       _updateAdvancedRule() {
+        // 161.46: その場判定は値を入れ終わってから1回だけ当てはめる
+        if (this._nrnDeferRules) return
         var matches = AdvancedNgRules.match(
           this, this._advancedRulesEnabled, this._advancedRulesJson, false)
         // 161.1: 「当てはまったら必ず表示」の組み合わせは例外として分ける

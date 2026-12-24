@@ -197,8 +197,17 @@
       isFalse:{label:'一致しない', needsValue:false}
     }
 
+    // 161.46: 同じタグ名や条件の言葉を何度もそろえ直さない（判定の大半はここだった）
+    var normalized = new Map()
     var normalizeText = function(v) {
-      return String(v == null ? '' : v).trim().toUpperCase()
+      var s = String(v == null ? '' : v), out = normalized.get(s)
+      if (out !== undefined) return out
+      out = s.trim().toUpperCase()
+      if (s.length <= 100) {
+        if (normalized.size >= 20000) normalized.clear()
+        normalized.set(s, out)
+      }
+      return out
     }
 
     var makeGroup = function(op) {
