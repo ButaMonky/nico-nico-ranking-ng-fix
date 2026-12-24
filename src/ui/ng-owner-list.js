@@ -551,5 +551,5 @@
         ready.then(() => { loaded = true; for (const row of byKey.values()) want(row); status(); autoSort() })
       })
     }
-    return {open, openVideos, collect, watch, attach, _reset:() => { cache.clear(); blockedUntil = 0 }}
+    return {open, openVideos, collect, watch, attach, followersOf, _reset:() => { cache.clear(); blockedUntil = 0 }}
   })()

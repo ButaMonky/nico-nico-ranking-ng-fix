@@ -18,6 +18,7 @@
   //   l:<TAG>   NGロックタグ
   //   k:<n>     ロックタグ数NG（有効かつ同じしきい値）
   //   r:<hash>  複合NGの各ルール（ルールIDと条件式から作る。1件の編集はそのルールだけ）
+  //             フォロワー数・再生数などを使うルールは r:<hash>@<日> とし、日が変わったら捨てる
   //   i:<TERM>  NGタイトルの語（即判定できるが、設定ごとの件数表示のために記録）
   // 動画IDNGは記録しない（一覧そのものが動画ID）。
   //
@@ -55,7 +56,11 @@
       for (const rule of AdvancedNgRules.parse(json)) {
         // BRUSH-074: a rule that depends on the current page or search is
         // not a property of the video, so it is never remembered.
-        if ((rule.enabled || paused) && !(AdvancedNgRules.usesContext && AdvancedNgRules.usesContext(rule.expression))) map.set(rule.id, 'r:' + hash(rule.id + '\u0000' + JSON.stringify(rule.expression)))
+        if ((rule.enabled || paused) && !(AdvancedNgRules.usesContext && AdvancedNgRules.usesContext(rule.expression))) {
+          // 161.34: フォロワー数や再生数は変わるので、日付を付けて翌日には捨てる
+          const day = AdvancedNgRules.isVolatile?.(rule.expression) ? '@' + Math.floor(Date.now() / 86400000) : ''
+          map.set(rule.id, 'r:' + hash(rule.id + '\u0000' + JSON.stringify(rule.expression)) + day)
+        }
       }
       return map
     }

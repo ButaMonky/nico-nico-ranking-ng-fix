@@ -27,8 +27,8 @@ try {
  await frame.locator('.tabButton[data-tab=filter]').click();
  await frame.locator('#advancedRuleAddButton').click();
  const field=frame.getByLabel('条件の項目',{exact:true}).first();
- const group=await field.evaluate(s=>[...s.querySelectorAll('optgroup')].find(g=>g.label==='再生・反応数')?.querySelectorAll('option').length);
- assert.equal(group,5,'five numeric fields in their own group');
+ const group=await field.evaluate(s=>[...s.querySelectorAll('optgroup')].find(g=>g.label==='再生・反応数・投稿日時')?.querySelectorAll('option').length);
+ assert.equal(group,8,'numeric, rate and date fields in their own group');
  await field.selectOption('likeCount');
  const value=frame.getByLabel('条件の値',{exact:true}).first();
  assert.equal(await frame.getByLabel('条件の比較方法',{exact:true}).first().inputValue(),'gte');

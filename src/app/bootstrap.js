@@ -33,6 +33,7 @@
         })
         ZenzaShare.attach(config, gmGetValue(), gmSetValue(), window)
         NgOwnerList.attach(gmGetValue(), gmSetValue())
+        OwnerCheck.attach(gmGetValue(), gmSetValue())
         NewTabService.install(config, document)
         // 161.4: 例外の自動登録（選んだものがあるときだけ、1日1回）
         setTimeout(() => { AutoAllow.autoSync(config).catch(e => console.warn('[NicoNicoRankingNG autoAllow]', e)) }, 3000)
