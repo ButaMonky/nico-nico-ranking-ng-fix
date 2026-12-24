@@ -30,7 +30,7 @@
         })
       }
       var clear = function() { clearTimeout(timer); timer = null }
-      // 161.43: stop() は前の画面に付けた非表示やぼかしも外すが、本家が次の結果を
+      // 161.44: stop() は前の画面に付けた非表示やぼかしも外すが、本家が次の結果を
       // 描くまで前のカードは画面に残る。その間は同じ見た目のまま押さえておく。
       // page.dispose() が消す data-nrn-* とは別の属性名にする。
       var HOLD = 'data-nrnhold', held = new Map(), holdTimer = null, holdStyle = null

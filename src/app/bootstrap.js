@@ -34,7 +34,7 @@
           DetailUiTheme.apply(config, document, 'setting-changed:' + v)
         })
         ZenzaShare.attach(config, gmGetValue(), gmSetValue(), window)
-        NgOwnerList.attach(gmGetValue(), gmSetValue())
+        NgOwnerList.attach(gmGetValue(), gmSetValue(), options => gmXmlHttpRequest()(options))
         OwnerCheck.attach(gmGetValue(), gmSetValue())
         NewTabService.install(config, document)
         // 161.4: 例外の自動登録（選んだものがあるときだけ、1日1回）
@@ -136,7 +136,7 @@
             }
           }
         }
-        // 161.43: ページ移動では、前のページで表示済みの動画を開始前に隠しておく。
+        // 161.44: ページ移動では、前のページで表示済みの動画を開始前に隠しておく。
         const prepare = function() {
           if (!(ListPage.is(location) || SearchPage.is(location))) return null
           if (!(/** @type {any} */ (config)).autoFillEnabled.value || /^\/ranking/.test(location.pathname)

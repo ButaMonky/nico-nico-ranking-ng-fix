@@ -6,7 +6,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.43
+// @version      161.44
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -210,7 +210,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.43'
+  var NRN_VERSION = '161.44'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -3076,7 +3076,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
     // hidden, so pages where nothing is hidden (e.g. watch) stay untouched.
     let ensureStyleFn = null
 
-    // 161.43: ページ移動で残ったカードを、開始し直す前にもう一度隠す
+    // 161.44: ページ移動で残ったカードを、開始し直す前にもう一度隠す
     const rescan = function() {
       if (!early || early.off || !supportedPath() || !early.doc.body) return
       mark(early.doc.body, early.hidden, early.rules)
@@ -3119,7 +3119,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         const observer = new MutationObserver(function(records) {
           if (early.off || !supportedPath()) return
           for (const r of records) {
-            // 161.43: 本家がカードを別の動画に使い回したときも描画前に見直す
+            // 161.44: 本家がカードを別の動画に使い回したときも描画前に見直す
             if (r.type === 'attributes') {
               if (r.oldValue === r.target.getAttribute(r.attributeName)) continue
               r.target.removeAttribute(PREHIDE_ATTR); mark(r.target, early.hidden, early.rules)
@@ -3254,7 +3254,7 @@ html[data-nrn-ui-theme="dark"] { --nrn-ui-bg:#24292f; --nrn-ui-bg2:#2c323a; --nr
         dropRemovedGroups(config)
         if (!early) return
         if (!enabled()) { stopEarly(); return }
-        // 161.43: 「NG動画を表示」の間は休むだけにして、戻したら描画前の非表示も戻す
+        // 161.44: 「NG動画を表示」の間は休むだけにして、戻したら描画前の非表示も戻す
         early.off = Boolean(config.ngMovieVisible.value)
         if (early.off) { releaseAll(early.doc); return }
         const next = currentValid(idx)
@@ -14081,7 +14081,9 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
   //         間違ってNGした投稿者を見つけ、その場で「必ず表示」にできる。
   //         フォロワーが決めた人数を超える投稿者を隠しているときは、ヘッダーで警告する。
   //         投稿者ごとに、このページで隠した動画を再生数の多い順に3本、サムネイルと数字つきで出す。
-  //         数字と画像は手元にある一覧やカードのものを使い、そのための問い合わせはしない。
+  //         数字と画像は、まず手元にある一覧やカードのものを使う。ニコニ広告やショートのカードのように
+  //         数字が無い動画は、画面に見えている行の分だけ Snapshot 検索APIでまとめて取る。Snapshot に
+  //         まだ無い新しい動画は1本ずつ取る（1行10本、1回開くごとに40本まで）。結果は10分だけ覚える。
   //         フォロワーは自演もあるので、NGは自動で外さない。「今後は表示しない」かIDでNGした投稿者は警告しない。
   //         openVideos は「この分だけ見る」の一覧。ページのカードは戻さず、サムネイルと題名と数字だけを
   //         少しずつ描くので、何千本あっても重くならない。
@@ -14096,6 +14098,9 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
     const CACHE_MS = 24 * 3600000, CACHE_MAX = 3000, BLOCK_MS = 10 * 60000, KEY = 'followerCache'
     const cache = new Map()   // ユーザーID -> {followers, name, icon, at, searched}（followers が null は退会など。searched は広告情報を調べ終えた印）
     let queue = null, nameQueue = null, store = null, ready = Promise.resolve(), saveTimer = null, blockedUntil = 0, nameBlockedUntil = 0
+    const COUNTS_MS = 10 * 60000, BULK = 100, SINGLE_PER_ROW = 10, SINGLE_PER_OPEN = 40
+    const counts = new Map()   // 動画ID -> {facts, at}。facts が空なら「聞いたが分からなかった」
+    let request = null, countQueue = null, countBlockedUntil = 0
     const PARKED_LABEL = {movieId:'動画ID', verdictCache:'前にNGと判定', title:'タイトル', advanced:'組み合わせ'}
     const CSS = `
 .nrn-ui-sheet.nrn-ol { width:min(860px, calc(100vw - 24px)); display:flex; flex-direction:column; overflow:hidden; }
@@ -14164,6 +14169,50 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
     // あとから分かった数字や画像を足す
     function fill(video, facts) {
       for (const [k, v] of Object.entries(facts)) if (v !== null && v !== '' && v !== undefined) video[k] = v
+    }
+    const lacks = v => v.views == null || v.comments == null || v.likes == null
+    const knownCounts = id => { const c = counts.get(id); return c && Date.now() - c.at < COUNTS_MS ? c.facts : null }
+    // 分かっていない項目だけを足す（手元の数字のほうが新しい）
+    function fillMissing(video, facts) {
+      for (const [k, v] of Object.entries(facts)) if (v !== null && v !== '' && video[k] == null) video[k] = v
+    }
+    // 100本まで1回で聞ける。返ってこなかった動画（投稿されたばかりなど）は覚えない。
+    function bulkCounts(ids) {
+      const params = new URLSearchParams({q:'', targets:'title', fields:'contentId,viewCounter,commentCounter,likeCounter,lengthSeconds,thumbnailUrl',
+        _sort:'-startTime', _offset:'0', _limit:String(ids.length), _context:'NicoNicoRankingNG'})
+      ids.forEach((id, i) => params.set('filters[contentId][' + i + ']', id))
+      return new Promise(resolve => {
+        const fail = () => resolve()
+        try {
+          request({method:'GET', url:'https://snapshot.search.nicovideo.jp/api/v2/snapshot/video/contents/search?' + params, timeout:10000,
+            onerror:fail, ontimeout:fail, onabort:fail,
+            onload:res => {
+              try {
+                for (const x of res.status === 200 ? JSON.parse(res.responseText).data : []) {
+                  if (!ids.includes(x?.contentId)) continue
+                  counts.set(x.contentId, {at:Date.now(), facts:{views:known(x.viewCounter), comments:known(x.commentCounter),
+                    likes:known(x.likeCounter), duration:known(x.lengthSeconds) || null, thumb:imageUrl(x.thumbnailUrl)}})
+                }
+              } catch (e) {}
+              resolve()
+            }})
+        } catch (e) { fail() }
+      })
+    }
+    function singleCounts(id, signal) {
+      countQueue = countQueue || Network.createQueue(2)
+      return countQueue('counts:' + id, async () => {
+        if (knownCounts(id) || Date.now() < countBlockedUntil) return
+        const res = await Network.fetchResponse('https://nvapi.nicovideo.jp/v1/videos?watchIds=' + id,
+          {credentials:'omit', headers:{'X-Frontend-Id':'6', 'X-Frontend-Version':'0'}, signal}, 8000)
+        if (!res.ok) {
+          if (res.status === 403 || res.status === 429) countBlockedUntil = Date.now() + BLOCK_MS
+          return
+        }
+        const video = (await res.json())?.data?.items?.find(i => i?.watchId === id)?.video
+        // 長さ0は削除済みなどの代わりの情報。0回再生とは区別して、分からないままにする。
+        counts.set(id, {at:Date.now(), facts:video?.duration > 0 ? itemFacts(video) : {}})
+      }, signal ? {signal} : undefined)
     }
     // 再生数の多い順に3本。再生数が分からないものは後ろ。
     const topVideos = videos => [...videos].sort((a, b) => (b.views ?? -1) - (a.views ?? -1)).slice(0, 3)
@@ -14252,8 +14301,9 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       const rows = [...cache].filter(([id]) => fresh(id)).sort((a, b) => b[1].at - a[1].at).slice(0, CACHE_MAX)
       try { await store.set(KEY, JSON.stringify(Object.fromEntries(rows.map(([id, v]) => [id, [v.followers, v.name, v.icon, v.at, ...(v.searched ? [1] : [])]])))) } catch (e) {}
     }
-    function attach(get, set) {
+    function attach(get, set, httpRequest) {
       store = {get, set}
+      request = httpRequest
       ready = read()
     }
     const blocked = () => Date.now() < blockedUntil
@@ -14436,7 +14486,7 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
       ensureStyle(doc)
       const abort = new AbortController()
       const byKey = new Map(), watched = new Set()
-      let failed = 0, waiting = 0, stopped = false, unknownCount = 0, hovered = null, sortTimer = null, timer = null, loaded = false
+      let singles = 0, failed = 0, waiting = 0, stopped = false, unknownCount = 0, hovered = null, sortTimer = null, timer = null, loaded = false
       return UiKit.sheet(doc, (box, close) => {
         box.classList.add('nrn-ol')
         const heading = h('h2'), sub = h('div', {class:'nrn-ui-sheet-sub'})
@@ -14555,21 +14605,55 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
             if (blocked()) { stopped = true; abort.abort() }
           }).finally(() => { waiting--; status(); autoSort() })
         }
-        // 名前の無い退会者は、行が見えてから広告情報を調べる
+        // 数字の無い動画と、名前の無い退会者は、行が見えてから調べる
         const seenRows = new WeakSet()
         const Seen = doc.defaultView.IntersectionObserver
         const sight = Seen ? new Seen(entries => {
+          const found = []
           for (const entry of entries) {
             if (!entry.isIntersecting) continue
             sight.unobserve(entry.target)
             seenRows.add(entry.target)
             const row = [...byKey.values()].find(r => r.elem === entry.target)
-            if (row) wantName(row)
+            if (row) { found.push(row); wantName(row) }
           }
+          wantCounts(found)
         }, {root:list, rootMargin:'200px'}) : null
+        // 見えた行の、数字が無い動画。3本を正しく選ぶため、出していない動画の分も聞く。
+        const applyCounts = row => {
+          let changed = false
+          for (const video of row.videos) {
+            const facts = lacks(video) && knownCounts(video.id)
+            if (facts) { fillMissing(video, facts); changed = true }
+          }
+          if (changed) summarize(row)
+        }
+        const wantCounts = async rows => {
+          const targets = []
+          for (const row of rows) {
+            applyCounts(row)
+            const ids = row.videos.filter(v => lacks(v) && !row.askedCounts.has(v.id) && !knownCounts(v.id)
+              && /^(sm|nm|so)[0-9]+$/.test(v.id)).map(v => v.id)
+            for (const id of ids) row.askedCounts.add(id)
+            if (ids.length) targets.push({row, ids})
+          }
+          const all = targets.flatMap(t => t.ids)
+          if (!all.length || !request) return
+          for (let i = 0; i < all.length; i += BULK) await bulkCounts(all.slice(i, i + BULK))
+          if (abort.signal.aborted) return
+          for (const {row, ids} of targets) {
+            applyCounts(row)
+            for (const id of ids) {
+              if (knownCounts(id) || row.singles >= SINGLE_PER_ROW || singles >= SINGLE_PER_OPEN) continue
+              row.singles++
+              singles++
+              singleCounts(id, abort.signal).then(() => { if (!abort.signal.aborted) applyCounts(row) }, () => {})
+            }
+          }
+        }
         const wantName = row => {
           if (row.askedName || row.elem.hidden || row.type !== 'user' || !needsName(row.id, row.name)) return
-          if (sight && !seenRows.has(row.elem)) { sight.observe(row.elem); return }
+          if (sight && !seenRows.has(row.elem)) return
           row.askedName = true
           deletedNameOf(row.id, topVideos(row.videos).map(v => v.id), abort.signal)
             .then(value => { if (!abort.signal.aborted) paint(row, value) }, () => {})
@@ -14589,6 +14673,8 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
           row.titles = h('div', {class:'nrn-ol-videos'})
           row.more = h('small')
           row.drawn = ''
+          row.askedCounts = new Set()
+          row.singles = 0
           const press = (target, run) => target.addEventListener('click', async () => {
             target.disabled = true
             try { await run() } finally { target.disabled = false; markRow(row) }
@@ -14631,6 +14717,7 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
             row.titles, h('div', {class:'nrn-ol-actions'}, button, row.ignore, row.ng, row.more))
           byKey.set(row.key, row)
           list.append(row.elem)
+          sight?.observe(row.elem)
           showIcon(row)
           row.show()
           paint(row, row.type === 'user' ? fresh(row.id) : null)
@@ -14666,6 +14753,8 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
             }
             summarize(row)
           }
+          // あとから増えた動画の数字（まだ見えていない行は、見えたときに聞く）
+          wantCounts([...byKey.values()].filter(row => !sight || seenRows.has(row.elem)))
           // 投稿者がまだ分からない動画は、詳細を取りに行き、分かり次第足す
           for (const movie of pending) {
             if (watched.has(movie)) continue
@@ -14685,7 +14774,7 @@ html:not([data-nrn-legacy-info="true"]) :is(.nrn-movie-info-toggle, .nrn-movie-i
         ready.then(() => { loaded = true; for (const row of byKey.values()) want(row); status(); autoSort() })
       })
     }
-    return {open, openVideos, collect, watch, attach, followersOf, _reset:() => { cache.clear(); blockedUntil = 0; nameBlockedUntil = 0 }}
+    return {open, openVideos, collect, watch, attach, followersOf, _reset:() => { cache.clear(); counts.clear(); blockedUntil = 0; nameBlockedUntil = 0; countBlockedUntil = 0 }}
   })()
   // ────────────────────────────────────────────────────────────
   // 【ファイル】src/ui/header-menu.js
@@ -23147,7 +23236,7 @@ var CardActions = (function () {
         })
       }
       var clear = function() { clearTimeout(timer); timer = null }
-      // 161.43: stop() は前の画面に付けた非表示やぼかしも外すが、本家が次の結果を
+      // 161.44: stop() は前の画面に付けた非表示やぼかしも外すが、本家が次の結果を
       // 描くまで前のカードは画面に残る。その間は同じ見た目のまま押さえておく。
       // page.dispose() が消す data-nrn-* とは別の属性名にする。
       var HOLD = 'data-nrnhold', held = new Map(), holdTimer = null, holdStyle = null
@@ -23343,7 +23432,7 @@ var CardActions = (function () {
           DetailUiTheme.apply(config, document, 'setting-changed:' + v)
         })
         ZenzaShare.attach(config, gmGetValue(), gmSetValue(), window)
-        NgOwnerList.attach(gmGetValue(), gmSetValue())
+        NgOwnerList.attach(gmGetValue(), gmSetValue(), options => gmXmlHttpRequest()(options))
         OwnerCheck.attach(gmGetValue(), gmSetValue())
         NewTabService.install(config, document)
         // 161.4: 例外の自動登録（選んだものがあるときだけ、1日1回）
@@ -23445,7 +23534,7 @@ var CardActions = (function () {
             }
           }
         }
-        // 161.43: ページ移動では、前のページで表示済みの動画を開始前に隠しておく。
+        // 161.44: ページ移動では、前のページで表示済みの動画を開始前に隠しておく。
         const prepare = function() {
           if (!(ListPage.is(location) || SearchPage.is(location))) return null
           if (!(/** @type {any} */ (config)).autoFillEnabled.value || /^\/ranking/.test(location.pathname)

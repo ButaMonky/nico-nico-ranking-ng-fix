@@ -316,7 +316,7 @@
     // hidden, so pages where nothing is hidden (e.g. watch) stay untouched.
     let ensureStyleFn = null
 
-    // 161.43: ページ移動で残ったカードを、開始し直す前にもう一度隠す
+    // 161.44: ページ移動で残ったカードを、開始し直す前にもう一度隠す
     const rescan = function() {
       if (!early || early.off || !supportedPath() || !early.doc.body) return
       mark(early.doc.body, early.hidden, early.rules)
@@ -359,7 +359,7 @@
         const observer = new MutationObserver(function(records) {
           if (early.off || !supportedPath()) return
           for (const r of records) {
-            // 161.43: 本家がカードを別の動画に使い回したときも描画前に見直す
+            // 161.44: 本家がカードを別の動画に使い回したときも描画前に見直す
             if (r.type === 'attributes') {
               if (r.oldValue === r.target.getAttribute(r.attributeName)) continue
               r.target.removeAttribute(PREHIDE_ATTR); mark(r.target, early.hidden, early.rules)
@@ -494,7 +494,7 @@
         dropRemovedGroups(config)
         if (!early) return
         if (!enabled()) { stopEarly(); return }
-        // 161.43: 「NG動画を表示」の間は休むだけにして、戻したら描画前の非表示も戻す
+        // 161.44: 「NG動画を表示」の間は休むだけにして、戻したら描画前の非表示も戻す
         early.off = Boolean(config.ngMovieVisible.value)
         if (early.off) { releaseAll(early.doc); return }
         const next = currentValid(idx)
