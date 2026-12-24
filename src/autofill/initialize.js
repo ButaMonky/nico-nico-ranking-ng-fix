@@ -321,7 +321,7 @@
       var revealCancel = null
       var revealParkedNg = function() {
         revealCancel = null
-        if (page._disposed || !model.config.ngMovieVisible?.value) return
+        if (page._disposed || haltIfPageError() || !model.config.ngMovieVisible?.value) return
         var items = candidateFilter.rejectedItems().filter(function(item) {
           return !revealedNgIds.has(item.id) && !isMovieAlreadyOnPage(item.id)
         })

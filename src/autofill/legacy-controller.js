@@ -729,7 +729,26 @@
           || ['starting','waiting-dom','initial-ng','validating-api','fetching','ng-check','adding'].includes(phase))
       }
 
+      // 161.33: 本家の一覧がエラー画面に置き換わったら、この画面の補充と先読みを止める。
+      // 本家のカードが無いまま続けると、エラーの下の別枠に動画を足し続けてしまう。
+      var pageErrorShown = false
+      var haltIfPageError = function() {
+        if (pageErrorShown) return true
+        if (page._disposed) return false
+        var section = page.doc.querySelector('[aria-label="nicovideo-content"] > section')
+        if (!section || !section.querySelector(':scope > h1') || !section.querySelector(':scope > a[href="/video_top"]')) return false
+        if (page.doc.querySelector('[data-decoration-video-id][data-anchor-area="main"]:not([data-nrn-autofill="true"])')) return false
+        pageErrorShown = true
+        gaveUp = true
+        stopReason = 'ニコニコがエラー画面になった'
+        prefetchNote = null
+        setPhase('error', stopReason)
+        runLifetime.abort()
+        return true
+      }
+
       var setPhase = function(nextPhase, detail) {
+        if (pageErrorShown && phase === 'error') return
         detail = detail || ''
         if (phase === nextPhase && phaseDetail === detail) {
           updateStatus()
@@ -1119,7 +1138,7 @@
           var line
           if (isRankingRoute()) line = (initialized ? 'NG ' + originalNgCount() + '件' : 'NGを判定中') + ' · ランキングでは補充なし'
           else if (phase === 'disabled') line = (typeof disabledPhaseText === 'function' ? disabledPhaseText() : '自動継ぎ足しOFF')
-          else if (phase === 'error') line = '補充を止めました（エラー）'
+          else if (phase === 'error') line = pageErrorShown ? 'エラー画面のため補充を止めました' : '補充を止めました（エラー）'
           else if (!done) line = '補充中 ' + (visibleNow == null ? '…' : visibleNow) + ' / ' + targetCount() + '件'
           else if (gaveUp) line = '最後のページまで読みました ' + visibleNow + '件'
           else line = '補充完了 ' + visibleNow + '件'
@@ -1182,6 +1201,10 @@
         ].filter(Boolean)
         badge.textContent = lines.join('\n')
       }
+
+      var pageErrorTimer = setInterval(function() {
+        if (haltIfPageError()) clearInterval(pageErrorTimer)
+      }, 500)
 
       var statusTimer = setInterval(function() {
         if (initialized && !fetching) return

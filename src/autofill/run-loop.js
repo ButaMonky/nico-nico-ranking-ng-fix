@@ -6,6 +6,7 @@
       // -------------------- main controller --------------------
       var maybeFetchMore = async function() {
         if (page._disposed) return
+        if (haltIfPageError()) return
         if (!initialized || fetching || gaveUp) {
           updateStatus()
           return
@@ -122,6 +123,8 @@
             chooseDetailBatchSize(Math.max(shortage,hasEarlierCandidate() ? 1 : 0))
           )
 
+          // 候補を読んでいる間にエラー画面になったら、カードを足さない。
+          if (haltIfPageError()) return
           var batch = candidatePool.splice(0, detailBatchSize)
           console.log(LOG, '候補プールから詳細判定へ:', {
             shortage: shortage,

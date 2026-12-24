@@ -473,7 +473,7 @@
         // 通信の失敗や同じ動画ばかりのページが続くときは、上限が無くても止める
         var broken = function() { return failures >= 5 || emptyPages >= 5 }
         var stopped = function() {
-          return page._disposed || runLifetime.signal.aborted || !autoFillActive() || !model.config.autoFillPrefetch.value
+          return page._disposed || haltIfPageError() || runLifetime.signal.aborted || !autoFillActive() || !model.config.autoFillPrefetch.value
         }
         var progress = function() { return Math.min(passed, targetCount()) + ' / ' + targetCount() + '件' }
         var finished = false

@@ -6,7 +6,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.32
+// @version      161.33
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -210,7 +210,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.32'
+  var NRN_VERSION = '161.33'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -18373,7 +18373,26 @@ var CardActions = (function () {
           || ['starting','waiting-dom','initial-ng','validating-api','fetching','ng-check','adding'].includes(phase))
       }
 
+      // 161.33: 本家の一覧がエラー画面に置き換わったら、この画面の補充と先読みを止める。
+      // 本家のカードが無いまま続けると、エラーの下の別枠に動画を足し続けてしまう。
+      var pageErrorShown = false
+      var haltIfPageError = function() {
+        if (pageErrorShown) return true
+        if (page._disposed) return false
+        var section = page.doc.querySelector('[aria-label="nicovideo-content"] > section')
+        if (!section || !section.querySelector(':scope > h1') || !section.querySelector(':scope > a[href="/video_top"]')) return false
+        if (page.doc.querySelector('[data-decoration-video-id][data-anchor-area="main"]:not([data-nrn-autofill="true"])')) return false
+        pageErrorShown = true
+        gaveUp = true
+        stopReason = 'ニコニコがエラー画面になった'
+        prefetchNote = null
+        setPhase('error', stopReason)
+        runLifetime.abort()
+        return true
+      }
+
       var setPhase = function(nextPhase, detail) {
+        if (pageErrorShown && phase === 'error') return
         detail = detail || ''
         if (phase === nextPhase && phaseDetail === detail) {
           updateStatus()
@@ -18763,7 +18782,7 @@ var CardActions = (function () {
           var line
           if (isRankingRoute()) line = (initialized ? 'NG ' + originalNgCount() + '件' : 'NGを判定中') + ' · ランキングでは補充なし'
           else if (phase === 'disabled') line = (typeof disabledPhaseText === 'function' ? disabledPhaseText() : '自動継ぎ足しOFF')
-          else if (phase === 'error') line = '補充を止めました（エラー）'
+          else if (phase === 'error') line = pageErrorShown ? 'エラー画面のため補充を止めました' : '補充を止めました（エラー）'
           else if (!done) line = '補充中 ' + (visibleNow == null ? '…' : visibleNow) + ' / ' + targetCount() + '件'
           else if (gaveUp) line = '最後のページまで読みました ' + visibleNow + '件'
           else line = '補充完了 ' + visibleNow + '件'
@@ -18826,6 +18845,10 @@ var CardActions = (function () {
         ].filter(Boolean)
         badge.textContent = lines.join('\n')
       }
+
+      var pageErrorTimer = setInterval(function() {
+        if (haltIfPageError()) clearInterval(pageErrorTimer)
+      }, 500)
 
       var statusTimer = setInterval(function() {
         if (initialized && !fetching) return
@@ -20011,7 +20034,7 @@ var CardActions = (function () {
         // 通信の失敗や同じ動画ばかりのページが続くときは、上限が無くても止める
         var broken = function() { return failures >= 5 || emptyPages >= 5 }
         var stopped = function() {
-          return page._disposed || runLifetime.signal.aborted || !autoFillActive() || !model.config.autoFillPrefetch.value
+          return page._disposed || haltIfPageError() || runLifetime.signal.aborted || !autoFillActive() || !model.config.autoFillPrefetch.value
         }
         var progress = function() { return Math.min(passed, targetCount()) + ' / ' + targetCount() + '件' }
         var finished = false
@@ -21038,6 +21061,7 @@ var CardActions = (function () {
       // -------------------- main controller --------------------
       var maybeFetchMore = async function() {
         if (page._disposed) return
+        if (haltIfPageError()) return
         if (!initialized || fetching || gaveUp) {
           updateStatus()
           return
@@ -21154,6 +21178,8 @@ var CardActions = (function () {
             chooseDetailBatchSize(Math.max(shortage,hasEarlierCandidate() ? 1 : 0))
           )
 
+          // 候補を読んでいる間にエラー画面になったら、カードを足さない。
+          if (haltIfPageError()) return
           var batch = candidatePool.splice(0, detailBatchSize)
           console.log(LOG, '候補プールから詳細判定へ:', {
             shortage: shortage,
@@ -22186,7 +22212,7 @@ var CardActions = (function () {
       var revealCancel = null
       var revealParkedNg = function() {
         revealCancel = null
-        if (page._disposed || !model.config.ngMovieVisible?.value) return
+        if (page._disposed || haltIfPageError() || !model.config.ngMovieVisible?.value) return
         var items = candidateFilter.rejectedItems().filter(function(item) {
           return !revealedNgIds.has(item.id) && !isMovieAlreadyOnPage(item.id)
         })
