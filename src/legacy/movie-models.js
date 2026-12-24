@@ -42,6 +42,9 @@
       this.ngBySelfAd = false
       // 161.10: 投稿者アカウントの確認結果（account-status.js）。組み合わせNGの条件で使う
       this.accountStatus = null
+      // 161.34: 投稿者のフォロワー数と動画の本数（owner-check.js）
+      this.ownerFollowers = null
+      this.ownerVideoCount = null
       // 161.1: 例外（必ず表示）で表示している理由。null なら例外に当たっていない
       this.allowedBy = null
       // 161.1: NGのルールに当たったが、例外または「効く画面」の外なので隠していない
@@ -177,7 +180,7 @@
       },
       get thumbInfoDone() { return this._thumbInfoDone },
       get metadataSettled() {
-        return !this._nrnOwnerNamePending && !this._nrnOwnerIdPending && !this._nrnAccountPending && (this.thumbInfoDone || MetadataReadiness.ready(this,this._metadataConfig))
+        return !this._nrnOwnerNamePending && !this._nrnOwnerIdPending && !this._nrnAccountPending && !this._nrnOwnerStatPending && (this.thumbInfoDone || MetadataReadiness.ready(this,this._metadataConfig))
       },
       requestDetails(descriptionOnly) {
         if (descriptionOnly ? this._descriptionRequested : this._detailsRequested) return
@@ -264,6 +267,8 @@
         this._ng = raw && !this.allowedBy && !outOfScope
         if (pre !== this._ng) this.emit('ngChanged', this._ng)
         this.emit('ngReasonsChanged')
+        // 161.34: 投稿者のフォロワー数などで結果が変わるなら調べる
+        if (typeof OwnerCheck !== 'undefined') OwnerCheck.consider(this)
       },
       // 161.1: 例外（必ず表示）に当たっていれば、その説明
       _allowReason() {

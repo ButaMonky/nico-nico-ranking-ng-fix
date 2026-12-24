@@ -245,6 +245,7 @@
           const untrack = this.trackUnseen?.(movie)
           if (info.error && info.error.type !== 'NO_ERROR') unseen.failed(info)
           else unseen.completed(info)
+          if (typeof OwnerCheck !== 'undefined') await OwnerCheck.settle(movie)
           untrack?.()
           return Boolean(movie.ng)
         },

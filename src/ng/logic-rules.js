@@ -65,7 +65,7 @@
         operators:['eq','neq','gt','gte','lt','lte','exists','notExists']
       },
       userId: {
-        label:'ユーザーID', type:'numberOrMissing',
+        label:'ユーザーID（大きいほど新しいアカウント）', type:'numberOrMissing',
         operators:['eq','neq','gt','gte','lt','lte','exists','notExists']
       },
       channelId: {
@@ -79,6 +79,29 @@
       movieId: {
         label:'動画ID', type:'text',
         operators:['contains','notContains','eq','neq']
+      },
+      // 161.34: 投稿者（ユーザー）のフォロワー数。follower-check.js が必要なときだけ調べる。
+      followerCount: {
+        label:'投稿者のフォロワー数', type:'number', strict:true,
+        operators:['gt','gte','lt','lte','eq','neq']
+      },
+      ownerVideoCount: {
+        label:'投稿者の動画の本数', type:'number', strict:true,
+        operators:['gt','gte','lt','lte','eq','neq']
+      },
+      // 161.34: 再生数に対する割合（%）。再生0は割合を出せないので保留
+      commentRate: {
+        label:'コメント率（コメント数÷再生数 %）', type:'percent',
+        operators:['gt','gte','lt','lte']
+      },
+      likeRate: {
+        label:'いいね率（いいね数÷再生数 %）', type:'percent',
+        operators:['gt','gte','lt','lte']
+      },
+      // 161.34: 日付（日本時間）か、今から何日かで比べる
+      registeredAt: {
+        label:'投稿日時', type:'date',
+        operators:['gte','lte','withinDays','olderDays']
       },
       // BRUSH-016: counts and duration observed from search / server data.
       // 0 is a known value; a missing value stays undecided (never 0).
@@ -127,6 +150,29 @@
         operators:['contains','notContains','eq','neq']
       }
     }
+    var DAY_MS = 86400000
+    var CHANGING_FIELDS = ['followerCount','ownerVideoCount','commentRate','likeRate','viewCount','likeCount','commentCount','mylistCount']
+    // 161.34: 時間がたつと結果が変わり得る条件。NG記憶を1日で切る。
+    var isVolatile = function(node) {
+      return Boolean(node && ((node.kind === 'condition' && (CHANGING_FIELDS.includes(node.field)
+          || (node.field === 'registeredAt' && node.operator === 'withinDays')))
+        || (Array.isArray(node.children) && node.children.some(isVolatile))))
+    }
+    var usesField = function(node, field) {
+      return Boolean(node && ((node.kind === 'condition' && node.field === field)
+        || (Array.isArray(node.children) && node.children.some(function(c) { return usesField(c, field) }))))
+    }
+    // 'YYYY-MM-DD' を日本時間のその日の0時にする。実在しない日付は null
+    var percentThreshold = function(value) {
+      var text = String(value == null ? '' : value).trim()
+      return /^\d+(\.\d+)?$/.test(text) ? Number(text) : null
+    }
+    var dateStart = function(value) {
+      var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value == null ? '' : value).trim())
+      if (!m) return null
+      var ms = Date.UTC(+m[1], +m[2] - 1, +m[3])
+      return new Date(ms).toISOString().slice(0, 10) === m[0] ? ms - 9 * 3600000 : null
+    }
     var usesContext = function(node) {
       return Boolean(node && ((node.kind === 'condition' && FIELD_META[node.field] && FIELD_META[node.field].context)
         || (Array.isArray(node.children) && node.children.some(usesContext))))
@@ -143,6 +189,8 @@
       notContains:{label:'含まない', needsValue:true},
       exists:{label:'存在する', needsValue:false},
       notExists:{label:'存在しない', needsValue:false},
+      withinDays:{label:'日以内', needsValue:true},
+      olderDays:{label:'日より前', needsValue:true},
       isTrue:{label:'一致する', needsValue:false},
       isFalse:{label:'一致しない', needsValue:false}
     }
@@ -284,6 +332,25 @@
         return known && Number.isSafeInteger(count) && count >= 0 ? count : {__notReady:true}
       }
 
+      // 161.34: チャンネル・退会・取得できないときは分からないまま（NGにしない）
+      if (field === 'followerCount' || field === 'ownerVideoCount') {
+        var key = field === 'followerCount' ? 'ownerFollowers' : 'ownerVideoCount'
+        var checked = field === 'followerCount' ? movie._nrnFollowersOwner : movie._nrnVideoCountOwner
+        var owner = usableContributor(movie)
+        var stale = checked != null && (!owner || checked !== String(owner.id))
+        return !stale && (!owner || owner.type === 'user') && Number.isSafeInteger(movie[key]) && movie[key] >= 0
+          ? movie[key] : {__notReady:true}
+      }
+      if (field === 'commentRate' || field === 'likeRate') {
+        var part = fieldValue(movie, field === 'commentRate' ? 'commentCount' : 'likeCount')
+        var views = fieldValue(movie, 'viewCount')
+        return typeof part === 'number' && typeof views === 'number' && views > 0 ? part * 100 / views : {__notReady:true}
+      }
+      if (field === 'registeredAt') {
+        var dated = movie.metadata ? movie.metadata.registeredAtMs === 'known' : true
+        return dated && Number.isFinite(movie.registeredAtMs) ? movie.registeredAtMs : {__notReady:true}
+      }
+
       // 161.10: 投稿者のアカウントが削除されているか。詳細や検索結果で投稿者が
       // 公開されていれば「残っている」。非公開・不明は account-status.js の確認待ち。
       if (field === 'ownerDeleted') {
@@ -333,6 +400,16 @@
       if (field === 'ownerDeleted') {
         var value = fieldValue(movie, field)
         return typeof value === 'boolean' ? {state:'known', source:null} : {state:'unknown', source:null}
+      }
+      if (field === 'followerCount' || field === 'ownerVideoCount') return typeof fieldValue(movie, field) === 'number'
+        ? {state:'known', source:null}
+        : {state:(field === 'followerCount' ? movie._nrnFollowerFailed : movie._nrnVideoCountFailed) ? 'failed' : 'unknown', source:null}
+      if (field === 'commentRate' || field === 'likeRate') return typeof fieldValue(movie, field) === 'number'
+        ? {state:'known', source:'search'} : {state:'unknown', source:null}
+      if (field === 'registeredAt') {
+        if (typeof fieldValue(movie, field) !== 'number') return {state:'unknown', source:null}
+        var dateSource = movie.metadata ? MetadataReadiness.sourceOf(movie, 'registeredAtMs') : null
+        return {state:'known', source:dateSource ? dateSource.source : null}
       }
       if (field === 'pageContributorCount') return Number.isFinite(movie.pageContributorCount)
         ? {state:'known', source:'page'} : {state:'unknown', source:null}
@@ -385,7 +462,21 @@
       if (operator === 'exists') return existsValue(actual)
       if (operator === 'notExists') return !existsValue(actual)
 
-      if (fieldType === 'number' || fieldType === 'numberOrMissing') {
+      if (fieldType === 'date') {
+        if (operator === 'withinDays' || operator === 'olderDays') {
+          var days = numericThreshold(expected)
+          if (days === null) return false
+          var within = Date.now() - actual <= days * DAY_MS
+          return operator === 'withinDays' ? within : !within
+        }
+        var start = dateStart(expected)
+        if (start === null) return false
+        if (operator === 'gte') return actual >= start
+        if (operator === 'lte') return actual < start + DAY_MS
+        return false
+      }
+
+      if (fieldType === 'number' || fieldType === 'numberOrMissing' || fieldType === 'percent') {
         if (actual == null || String(actual).trim() === ''
             || expected == null || String(expected).trim() === '') return false
         var a = Number(actual)
@@ -440,8 +531,11 @@
         // BRUSH-016: a numeric metadata threshold must be a non-negative
         // integer as written. An unusable threshold leaves the condition
         // undecided, so NOT cannot turn it into a match.
-        var badThreshold = Boolean(meta.metadata && OP_META[node.operator] && OP_META[node.operator].needsValue
+        var badThreshold = Boolean((meta.metadata || meta.strict) && OP_META[node.operator] && OP_META[node.operator].needsValue
           && numericThreshold(node.value) === null)
+        if (meta.type === 'date') badThreshold = (node.operator === 'gte' || node.operator === 'lte')
+          ? dateStart(node.value) === null : numericThreshold(node.value) === null
+        if (meta.type === 'percent') badThreshold = percentThreshold(node.value) === null
         var raw = pending || badThreshold ? null : compare(actual, node.operator, node.value, meta.type)
         var result = raw === null ? null : (node.not ? !raw : raw)
         if (trace) {
@@ -541,6 +635,10 @@
         } else if (node.field === 'lockedTag') {
           if (node.operator === 'contains') operatorLabel = '指定した🔒タグロック名がある（完全一致）'
           else if (node.operator === 'notContains') operatorLabel = '指定した🔒タグロック名がない（完全一致）'
+        } else if (node.field === 'registeredAt') {
+          if (node.operator === 'gte') operatorLabel = 'がこの日以降'
+          else if (node.operator === 'lte') operatorLabel = 'がこの日以前'
+          else operatorLabel = node.operator === 'withinDays' ? 'が何日以内' : 'が何日より前'
         } else if (node.field === 'ownerDeleted') {
           operatorLabel = node.operator === 'isFalse' ? 'が残っている' : 'が削除されている'
         } else if (node.field === 'selfAdIdMatch') {
@@ -590,6 +688,10 @@
       GENRES:GENRES,
       PAGE_KINDS:PAGE_KINDS,
       pageContext:pageContext,
-      usesContext:usesContext
+      usesContext:usesContext,
+      usesField:usesField,
+      isVolatile:isVolatile,
+      dateStart:dateStart,
+      percentThreshold:percentThreshold
     }
   })()
