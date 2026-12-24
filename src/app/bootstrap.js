@@ -171,6 +171,7 @@
     }
     var main = function() {
       setupSpaNavigationGuard()
+      NativePreviewGuard.install(typeof unsafeWindow !== 'undefined' ? unsafeWindow : window)
       SearchItemAdapter.capture(document)
       // BRUSH-060: GM_getValue is synchronous, so cached NG cards can be
       // hidden as they are inserted, before the first paint. GM.getValue
