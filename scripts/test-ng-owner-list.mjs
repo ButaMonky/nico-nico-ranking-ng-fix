@@ -9,7 +9,7 @@ const {chromium} = require(process.env.NRN_PLAYWRIGHT || 'playwright');
 await build();
 const source = await readFile(output, 'utf8');
 const videos = {sm1:['11', '投稿者A'], sm2:['22', '投稿者B'], sm3:['11', '投稿者A'], sm4:['33', '']};   // 33 は退会して名前も無い。名前は広告情報にだけ残る
-const card = id => `<div data-decoration-video-id="${id}" data-anchor-area="main"><a data-anchor-area="main" href="/watch/${id}">NG対象の動画 ${id}</a><p class="ff_metaNumber"><span>9.8万</span></p></div>`;
+const card = id => `<div data-decoration-video-id="${id}" data-anchor-area="main"><a data-anchor-area="main" href="/watch/${id}">NG対象の動画 ${id}</a>${['sm1', 'sm3'].includes(id) ? '' : '<p class="ff_metaNumber"><span>9.8万</span></p>'}</div>`;
 const xml = id => `<nicovideo_thumb_response status="ok"><thumb><video_id>${id}</video_id><title>NG対象の動画 ${id}</title><description>d</description><view_counter>1</view_counter><comment_num>1</comment_num><mylist_counter>1</mylist_counter><length>1:00</length><user_id>${videos[id][0]}</user_id>${videos[id][1] ? `<user_nickname>${videos[id][1]}</user_nickname>` : ''}<tags><tag>A</tag></tags></thumb></nicovideo_thumb_response>`;
 const followers = {11:5, 22:12345};   // 33 は退会（404）
 const browser = await chromium.launch({headless:true, executablePath:process.env.NRN_BROWSER});
@@ -29,6 +29,20 @@ try {
     if (!(id in followers)) return r.fulfill({status:404, headers, body:'{}'});
     return r.fulfill({headers, contentType:'application/json', body:JSON.stringify({data:{user:{followerCount:followers[id], nickname:'n' + id, icons:{small:'https://secure-dcdn.cdn.nimg.jp/fixture/' + id + '.png'}}}})});
   });
+  // カードに数字が無い動画。sm1 は Snapshot にあり、sm3 は新しくて無いので1本ずつ取る
+  const bulk = [], singles = [];
+  await page.route('https://nvapi.nicovideo.jp/v1/videos?*', r => {
+    const id = new URL(r.request().url()).searchParams.get('watchIds');
+    const headers = {'access-control-allow-origin':'*', 'access-control-allow-headers':'x-frontend-id,x-frontend-version'};
+    if (r.request().method() === 'OPTIONS') return r.fulfill({status:204, headers});
+    singles.push(id);
+    return r.fulfill({headers, contentType:'application/json', body:JSON.stringify({data:{items:[{watchId:id, video:{duration:60, count:{view:500, comment:6, like:7}}}]}})});
+  });
+  await page.exposeFunction('nrnBulk', url => {
+    const ids = [...new URL(url).searchParams].filter(([k]) => k.startsWith('filters[contentId]')).map(([, v]) => v);
+    bulk.push(ids);
+    return JSON.stringify({data:ids.filter(id => id !== 'sm3').map(id => ({contentId:id, viewCounter:41, commentCounter:2, likeCounter:3, lengthSeconds:230}))});
+  });
   await page.route('https://api.nicoad.nicovideo.jp/v1/contents/video/*', r => {
     const id = r.request().url().split('/').pop();
     named.push(id);
@@ -44,6 +58,10 @@ try {
     window.GM_getValue = (k, f) => k in saved ? saved[k] : k in settings ? settings[k] : f;
     window.GM_setValue = (k, v) => { saved[k] = v; sessionStorage.setItem('gm', JSON.stringify(saved)); }; window.GM_openInTab = () => {};
     window.GM_xmlhttpRequest = o => {
+      if (String(o.url).startsWith('https://snapshot.search.nicovideo.jp/') && String(o.url).includes('viewCounter')) {
+        window.nrnBulk(o.url).then(responseText => o.onload({status:200, responseText}));
+        return {abort() {}};
+      }
       const id = String(o.url).match(/getthumbinfo\/(\w+)/)?.[1];
       setTimeout(() => o.onload?.({status:id ? 200 : 404, responseText:xmls[id] || ''}), 10);
       return {abort() {}};
@@ -62,6 +80,12 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.nrn-ol-followers')[0]?.textContent.includes('12,345'));
   await page.waitForFunction(() => [...document.querySelectorAll('.nrn-ol-name')].at(-1)?.textContent === '投稿者C');
   assert.deepEqual(named, ['sm4', 'sm4']);
+  // 数字の無い動画はまとめて聞き、無かった分だけ1本ずつ。分かった数字で再生数の多い順に並ぶ
+  await page.waitForFunction(() => document.querySelectorAll('.nrn-ol-stats [aria-label^="いいね"]').length === 4);
+  assert.deepEqual(bulk.flat().sort(), ['sm1', 'sm2', 'sm3', 'sm4']);
+  assert.deepEqual(singles, ['sm3']);
+  const rowA = page.locator('.nrn-ol-row', {hasText:'投稿者A'});
+  assert.deepEqual(await rowA.locator('.nrn-ol-video').evaluateAll(a => a.map(x => x.href.split('/').pop())), ['sm3', 'sm1']);
   const names = await page.locator('.nrn-ol-name').allTextContents();
   assert.deepEqual(names, ['投稿者B', '投稿者A', '投稿者C']);
   assert.equal(await page.getByRole('button', {name:/並べ替え/}).count(), 0);
@@ -74,7 +98,7 @@ try {
   assert.match(rows[2], /退会など/);
   // 隠した動画は投稿者ごとに3本まで、手元の数字つきで出る
   assert.equal(await page.locator('.nrn-ol-row').nth(1).locator('.nrn-ol-video').count(), 2);
-  assert.equal(await page.locator('.nrn-ol-row').nth(1).locator('.nrn-ol-stats [title="再生"]').first().textContent(), '98,000');
+  assert.equal(await page.locator('.nrn-ol-row').nth(0).locator('.nrn-ol-stats [title="再生"]').first().textContent(), '98,000');   // カードの数字が優先
   if (process.env.NRN_SHOT) await page.screenshot({path:process.env.NRN_SHOT});
   await page.getByRole('button', {name:'投稿者Aを必ず表示'}).click();
   await page.waitForFunction(() => !document.querySelector('[data-decoration-video-id="sm1"]').classList.contains('nrn-hide')
