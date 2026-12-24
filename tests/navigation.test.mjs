@@ -10,13 +10,14 @@ async function setup(){
  let id=0,observe;
  const location=new URL('https://www.nicovideo.jp/tag/first');
  const history={pushState(_s,_t,url){location.href=new URL(url,location).href;return 'native';},replaceState(_s,_t,url){location.href=new URL(url,location).href;}};
- const card=n=>({isConnected:true,contains:()=>true,getAttribute:()=>n,querySelector:()=>({getAttribute:()=>'/watch/'+n})});
+ const card=n=>({isConnected:true,contains:()=>true,getClientRects:()=>[{}],classList:{contains:()=>false},getAttribute:()=>n,querySelector:()=>({getAttribute:()=>'/watch/'+n})});
  let results=[card('sm1')];
  const window={addEventListener:(k,v)=>events[k]=v};
  const document={title:'test',querySelectorAll:()=>results};
  const context=vm.createContext({window,location,history,URL,document,
   ListPage:{is:l=>l.pathname.startsWith('/ranking/genre')},SearchPage:{is:l=>/^\/(tag|search)\//.test(l.pathname)},
-  MutationObserver:class{constructor(fn){observe=fn;}observe(){}},
+  MutationObserver:class{constructor(fn){observe=fn;}observe(){}takeRecords(){return [];}},
+  NgVerdictCache:{rescan(){}},
   setTimeout:(f)=>{timers.set(++id,f);return id;},clearTimeout:n=>timers.delete(n),setInterval:f=>intervals.push(f)});
  vm.runInContext(source.slice(a,b)+';setupSpaNavigationGuard()',context);
  window.__nrnConfigureSpaNavigationGuard({start:()=>starts.push(location.href),stop:()=>stops.push(location.href)});

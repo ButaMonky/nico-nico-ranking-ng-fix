@@ -316,6 +316,12 @@
     // hidden, so pages where nothing is hidden (e.g. watch) stay untouched.
     let ensureStyleFn = null
 
+    // 161.44: ページ移動で残ったカードを、開始し直す前にもう一度隠す
+    const rescan = function() {
+      if (!early || early.off || !supportedPath() || !early.doc.body) return
+      mark(early.doc.body, early.hidden, early.rules)
+    }
+
     // Called at document-start with synchronous GM_getValue. Hides cached NG
     // cards as React/SSR inserts them, before their first paint. Never
     // deletes anything: settings read here are not yet authoritative.
@@ -351,10 +357,17 @@
         }
         ensureStyleFn = ensureStyle
         const observer = new MutationObserver(function(records) {
-          if (!supportedPath()) return
-          for (const r of records) for (const n of r.addedNodes) mark(n, early.hidden, early.rules)
+          if (early.off || !supportedPath()) return
+          for (const r of records) {
+            // 161.44: 本家がカードを別の動画に使い回したときも描画前に見直す
+            if (r.type === 'attributes') {
+              if (r.oldValue === r.target.getAttribute(r.attributeName)) continue
+              r.target.removeAttribute(PREHIDE_ATTR); mark(r.target, early.hidden, early.rules)
+            }
+            else for (const n of r.addedNodes) mark(n, early.hidden, early.rules)
+          }
         })
-        observer.observe(doc, {childList:true, subtree:true})
+        observer.observe(doc, {childList:true, subtree:true, attributes:true, attributeOldValue:true, attributeFilter:['data-decoration-video-id']})
         early = {observer, hidden, rules, doc}
         if (doc.body) mark(doc.body, hidden, rules)
         return true
@@ -480,7 +493,10 @@
         const idx = indexFor(config)
         dropRemovedGroups(config)
         if (!early) return
-        if (!enabled() || config.ngMovieVisible.value) { stopEarly(); return }
+        if (!enabled()) { stopEarly(); return }
+        // 161.44: 「NG動画を表示」の間は休むだけにして、戻したら描画前の非表示も戻す
+        early.off = Boolean(config.ngMovieVisible.value)
+        if (early.off) { releaseAll(early.doc); return }
         const next = currentValid(idx)
         early.rules = domRulesFromConfig(config)
         for (const el of early.doc.querySelectorAll('[' + PREHIDE_ATTR + ']')) {
@@ -620,7 +636,7 @@
     }
 
     return {
-      KEY, ENABLED_KEY, PREHIDE_ATTR, CSS, MAX_ENTRIES,
+      KEY, ENABLED_KEY, PREHIDE_ATTR, CSS, MAX_ENTRIES, rescan,
       onSaved, sharedIds, validIds, reasonFor, learn, remember, has, scopedKeys, installEarly, attach, track, candidateReason, clear, stopEarly, groupSummary, countFor, countForRule, entries, forget, reasonLabel,
       reasonOf, valid, indexFromConfig, indexFromRaw, parse, serialize, enforceCap, hash,
       get size() { return byId.size },
