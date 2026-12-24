@@ -155,6 +155,11 @@
       return null
     }
 
+    const indexCache = new WeakMap()
+    const cachedIndex = config => indexCache.get(config) || indexCache.set(config, indexFromConfig(config)).get(config)
+    // 依頼されて判定した動画（カードが無い）の理由の鍵
+    const reasonFor = (movie, config) => reasonOf(movie, cachedIndex(config))
+
     // ---- persisted form <-> memory ----
     const parse = function(raw) {
       const buckets = new Map()
@@ -311,7 +316,7 @@
     // hidden, so pages where nothing is hidden (e.g. watch) stay untouched.
     let ensureStyleFn = null
 
-    // 161.42: ページ移動で残ったカードを、開始し直す前にもう一度隠す
+    // 161.43: ページ移動で残ったカードを、開始し直す前にもう一度隠す
     const rescan = function() {
       if (!early || early.off || !supportedPath() || !early.doc.body) return
       mark(early.doc.body, early.hidden, early.rules)
@@ -354,7 +359,7 @@
         const observer = new MutationObserver(function(records) {
           if (early.off || !supportedPath()) return
           for (const r of records) {
-            // 161.42: 本家がカードを別の動画に使い回したときも描画前に見直す
+            // 161.43: 本家がカードを別の動画に使い回したときも描画前に見直す
             if (r.type === 'attributes') {
               if (r.oldValue === r.target.getAttribute(r.attributeName)) continue
               r.target.removeAttribute(PREHIDE_ATTR); mark(r.target, early.hidden, early.rules)
@@ -409,6 +414,25 @@
       return rows.sort((a, b) => a[1] - b[1]).map(r => r[0])
     }
 
+    // いまの設定で有効な記憶。raw は保存データ、返すのは 動画ID -> 理由の鍵
+    const validIds = function(raw, config) {
+      const idx = cachedIndex(config), out = new Map()
+      for (const [key, ids] of parse(raw)) if (valid(key, idx)) for (const id of ids) out.set(id, key)
+      return out
+    }
+    // その場判定の結果を記憶する。key が null なら忘れる。保存は他の判定とまとめる
+    const learn = function(id, key, get, set) {
+      if (!store) store = {get: (k, d) => Promise.resolve(get(k, d)), set: (k, v) => Promise.resolve(set(k, v))}
+      if (!VIDEO_ID.test(id)) return false
+      if (key) {
+        if (!addId(id, key)) return false
+        removedIds.delete(id); stats.learned++
+      } else {
+        removeId(id); removedIds.add(id)
+      }
+      schedulePersist()
+      return true
+    }
     const persist = async function() {
       saveTimer = null
       if (!store) return
@@ -470,7 +494,7 @@
         dropRemovedGroups(config)
         if (!early) return
         if (!enabled()) { stopEarly(); return }
-        // 161.42: 「NG動画を表示」の間は休むだけにして、戻したら描画前の非表示も戻す
+        // 161.43: 「NG動画を表示」の間は休むだけにして、戻したら描画前の非表示も戻す
         early.off = Boolean(config.ngMovieVisible.value)
         if (early.off) { releaseAll(early.doc); return }
         const next = currentValid(idx)
@@ -613,7 +637,7 @@
 
     return {
       KEY, ENABLED_KEY, PREHIDE_ATTR, CSS, MAX_ENTRIES, rescan,
-      onSaved, sharedIds, remember, has, scopedKeys, installEarly, attach, track, candidateReason, clear, stopEarly, groupSummary, countFor, countForRule, entries, forget, reasonLabel,
+      onSaved, sharedIds, validIds, reasonFor, learn, remember, has, scopedKeys, installEarly, attach, track, candidateReason, clear, stopEarly, groupSummary, countFor, countForRule, entries, forget, reasonLabel,
       reasonOf, valid, indexFromConfig, indexFromRaw, parse, serialize, enforceCap, hash,
       get size() { return byId.size },
       get stats() { return Object.assign({size: byId.size, groups: buckets.size, earlyActive: Boolean(early)}, stats) },

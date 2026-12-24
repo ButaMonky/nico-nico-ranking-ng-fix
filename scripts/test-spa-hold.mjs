@@ -1,4 +1,4 @@
-// 161.42: ページ移動の前後で、隠すはずの動画が一度も描画されないことを毎フレーム確かめる。
+// 161.43: ページ移動の前後で、隠すはずの動画が一度も描画されないことを毎フレーム確かめる。
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import assert from 'node:assert/strict';
