@@ -116,3 +116,35 @@ test('a condition that can never be filled in does not block the lookup under OR
  h.owner(5);await h.check.settle(h.movie);
  assert.equal(h.asked.length,1);assert.equal(h.movie.ng,true);
 });
+test('tag and tag lock can be matched by part of the name; exact match is unchanged',async()=>{
+ const h=await setup();
+ assert.equal(h.state(cond('tag','includes','淫夢')),null,'tags not loaded yet');
+ assert.equal(h.state(cond('tag','notIncludes','淫夢')),null);
+ h.movie.tags=[{name:'真夏の夜の淫夢',lock:false,on(){}},{name:'BB劇場',lock:true,on(){}}];
+ assert.equal(h.state(cond('tag','includes','淫夢')),true);
+ assert.equal(h.state(cond('tag','contains','淫夢')),false);
+ assert.equal(h.state(cond('tag','includes','bb')),true,'case is ignored like the exact match');
+ assert.equal(h.state(cond('lockedTag','includes','淫夢')),false,'only locked tags');
+ assert.equal(h.state(cond('lockedTag','includes','劇場')),true);
+ assert.equal(h.state(cond('lockedTag','notIncludes','淫夢')),true);
+ assert.equal(h.state(cond('tag','includes','')),false);
+});
+test('a withdrawn uploader (404) has no follower count, never zero',async()=>{
+ const start=source.indexOf('  var NgOwnerList = (function() {');
+ const list=source.slice(start,source.indexOf('return {open, openVideos, collect',start));
+ const context=vm.createContext({Date,setTimeout:()=>1,clearTimeout(){},console,
+  Network:{createQueue:()=>(key,task)=>task(),fetchResponse:async()=>({ok:false,status:404,json:async()=>({})})}});
+ vm.runInContext(list+'return {followersOf} })()',context);
+ const followersOf=context.NgOwnerList.followersOf;
+ assert.equal((await followersOf('5')).followers,null);
+ const h=await setup({followers:null});h.rules(cond('followerCount','lt',10));h.owner(5);await h.check.settle(h.movie);
+ assert.equal(h.movie.ng,false);
+ for(const node of [cond('followerCount','lt',10),cond('followerCount','eq',0),cond('followerCount','lte',0),cond('followerCount','gte',10,true)])
+  assert.equal(h.state(node),null);
+});
+test('a video count of 0 is treated as unknown, since we are looking at one of their videos',async()=>{
+ const h=await setup({videos:0});h.rules(cond('ownerVideoCount','lte',3));h.owner(7);await h.check.settle(h.movie);
+ assert.equal(h.movie.ng,false);assert.equal(h.asked.length,1);
+ for(const node of [cond('ownerVideoCount','lt',10),cond('ownerVideoCount','eq',0),cond('ownerVideoCount','gte',1,true)])
+  assert.equal(h.state(node),null);
+});
