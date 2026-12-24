@@ -182,6 +182,7 @@
     }
     var main = function() {
       setupSpaNavigationGuard()
+      NativePreviewGuard.install(typeof unsafeWindow !== 'undefined' ? unsafeWindow : window)
       SearchItemAdapter.capture(document)
       // ZenzaWatchからの判定の依頼は、どのページでも受ける（依頼が来るまで何もしない）
       ZenzaJudge.attach(gmGetValue(), gmSetValue(), typeof unsafeWindow === 'undefined' ? window : unsafeWindow,

@@ -6,7 +6,7 @@
 // @contributor  kengo321 (original)
 // @description  ニコニコ動画のランキング・検索結果にNG、複合NG、検索結果の自動補充を追加する非公式の改変版
 // @match        *://www.nicovideo.jp/*
-// @version      161.44
+// @version      161.45
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -210,7 +210,7 @@
   'use strict'
 
   // This facade is scoped to this userscript; other scripts keep their console.
-  var NRN_VERSION = '161.44'
+  var NRN_VERSION = '161.45'
   var nrnNativeConsole = globalThis.console
   var nrnConsoleCounts = {warnings:0,errors:0}
   // 以前は設定でコンソール出力を切り替えていた名残。いまは出力しないので何もしない
@@ -23397,6 +23397,62 @@ var CardActions = (function () {
       }
     }
     // ────────────────────────────────────────────────────────────
+    // 【ファイル】src/nico/native-preview-guard.js
+    // 【役割】本家のカードのプレビュー再生が終わるときの例外で、一覧全体がエラー画面になるのを防ぐ。
+    // 【定義する名前】NativePreviewGuard
+    // ────────────────────────────────────────────────────────────
+    // 本家 PreviewVideoPlayer（2026-12-24 時点）は、視聴ログを送る D.send() が
+    // 再生位置を読む関数を、初期化前の変数を指したまま持つことがある。そうなると
+    // プレビューを閉じたときに「Cannot access 'R' before initialization」が描画中に
+    // 投げられ、ページが「エラーが発生しました」になる。send の例外だけを握りつぶす
+    // （壊れていないときは本家どおり送る）。内部構造が変われば何もしない。
+    var NativePreviewGuard = (function() {
+      var isPreviewLogger = function(value) {
+        return Boolean(value) && ['send','setHasPlayed','setUnmutedOnce','setToWatch','getCurrentTime']
+          .every(function(name) { return typeof value[name] === 'function' })
+      }
+      // React が DOM に持たせている fiber をたどり、useRef に入った logger を探す。
+      var findLogger = function(element) {
+        for (var node = element; node; node = node.parentElement) {
+          var key = Object.keys(node).find(function(name) { return name.startsWith('__reactFiber$') })
+          if (!key) continue
+          for (var fiber = node[key], depth = 0; fiber && depth < 8; fiber = fiber.return, depth++) {
+            for (var hook = fiber.memoizedState, i = 0; hook && typeof hook === 'object' && i < 30; hook = hook.next, i++) {
+              var current = hook.memoizedState?.current
+              if (isPreviewLogger(current)) return current
+            }
+          }
+          return null
+        }
+        return null
+      }
+      var guard = function(logger) {
+        var proto = Object.getPrototypeOf(logger)
+        var original = proto?.send
+        if (typeof original !== 'function' || original.nrnGuarded) return Boolean(original?.nrnGuarded)
+        var send = function() {
+          try { return original.apply(this, arguments) }
+          catch (error) { console.warn('[NicoNicoRankingNG] 本家プレビューの視聴ログで例外:', error) }
+        }
+        send.nrnGuarded = true
+        proto.send = send
+        return true
+      }
+      // 再生が始まる時点ではまだ send は呼ばれない。クラスを一度直せば以後のカードにも効く。
+      var install = function(win) {
+        var doc = win.document
+        var onPlaying = function(event) {
+          try {
+            var logger = findLogger(event.target)
+            if (logger && guard(logger)) doc.removeEventListener('playing', onPlaying, true)
+          } catch (_) {}
+        }
+        doc.addEventListener('playing', onPlaying, true)
+      }
+      return {install:install, findLogger:findLogger, guard:guard}
+    })()
+
+    // ────────────────────────────────────────────────────────────
     // 【ファイル】src/app/bootstrap.js
     // 【役割】起動処理。設定の読み込み、スタイルの追加、ページごとの開始と後片付け（ページ遷移で前のページのリスナーをすべて外す）。ここで Main の即時関数が閉じる。
     // 【定義する名前】Main.main
@@ -23580,6 +23636,7 @@ var CardActions = (function () {
     }
     var main = function() {
       setupSpaNavigationGuard()
+      NativePreviewGuard.install(typeof unsafeWindow !== 'undefined' ? unsafeWindow : window)
       SearchItemAdapter.capture(document)
       // ZenzaWatchからの判定の依頼は、どのページでも受ける（依頼が来るまで何もしない）
       ZenzaJudge.attach(gmGetValue(), gmSetValue(), typeof unsafeWindow === 'undefined' ? window : unsafeWindow,
