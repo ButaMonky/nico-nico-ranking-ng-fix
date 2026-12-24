@@ -32,7 +32,7 @@
           DetailUiTheme.apply(config, document, 'setting-changed:' + v)
         })
         ZenzaShare.attach(config, gmGetValue(), gmSetValue(), window)
-        NgOwnerList.attach(gmGetValue(), gmSetValue())
+        NgOwnerList.attach(gmGetValue(), gmSetValue(), options => gmXmlHttpRequest()(options))
         OwnerCheck.attach(gmGetValue(), gmSetValue())
         NewTabService.install(config, document)
         // 161.4: 例外の自動登録（選んだものがあるときだけ、1日1回）
